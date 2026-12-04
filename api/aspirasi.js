@@ -1,5 +1,5 @@
-const db = require('./db');
-const { validateToken, setCorsHeaders, handlePreflight, safeErrorResponse, validateStringLength } = require('./middleware/auth');
+const store = require('../lib/store');
+const { validateToken, isAdminUser, isPengurusUser, setCorsHeaders, handlePreflight, safeErrorResponse, validateStringLength } = require('../lib/auth');
 
 module.exports = async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json');
@@ -8,80 +8,81 @@ module.exports = async function handler(req, res) {
   if (handlePreflight(req, res)) return;
 
   if (req.method === 'GET') {
-    if (!db.isConfigured) {
+    if (!store.isConfigured) {
       return res.status(200).json({ success: true, isConfigured: false, data: [] });
     }
     try {
-      const result = await db.query('SELECT * FROM aspirasi_warga ORDER BY tanggal DESC, created_at DESC');
-      return res.status(200).json({ success: true, isConfigured: true, data: result.rows });
+      await store.ensureReady();
+      const data = await store.listAspirasi();
+      return res.status(200).json({ success: true, isConfigured: true, data });
     } catch (error) {
       return safeErrorResponse(res, 500, "Gagal mengambil data aspirasi.", error);
     }
   }
 
-  if (req.method === 'POST') {
-    // Require authentication for write operations
+  if (['POST', 'PUT', 'DELETE'].includes(req.method)) {
     const authHeader = req.headers.authorization || req.headers['Authorization'];
     const user = validateToken(authHeader);
     if (!user) {
-      return safeErrorResponse(res, 401, "Akses ditolak. Silakan login terlebih dahulu.");
+      return safeErrorResponse(res, 401, "Sesi login tidak valid atau kedaluwarsa. Silakan login ulang.");
     }
-
-    if (!db.isConfigured) {
-      return res.status(200).json({
-        success: false,
-        isConfigured: false,
-        message: "Database belum terhubung di Vercel. Data disimpan di localStorage browser."
-      });
+    if (!store.isConfigured) {
+      return res.status(200).json({ success: false, isConfigured: false, message: "Database belum terhubung di Vercel." });
     }
 
     try {
-      const { pelapor, kategori, judul, urgensi } = req.body;
+      await store.ensureReady();
+
+      if (req.method === 'DELETE') {
+        if (!isAdminUser(user)) {
+          return safeErrorResponse(res, 403, "Hanya Administrator RT yang dapat menghapus laporan aspirasi.");
+        }
+        const aspId = (req.body && req.body.id) || req.query?.id;
+        if (!aspId) return safeErrorResponse(res, 400, "ID aspirasi wajib disertakan.");
+        const version = await store.deleteAspirasi(aspId);
+        return res.status(200).json({ success: true, version, message: "Laporan aspirasi berhasil dihapus." });
+      }
+
+      const { id, pelapor, kategori, judul, urgensi, status, tanggapan, tanggal } = req.body || {};
+
+      if (req.method === 'PUT') {
+        if (!isPengurusUser(user)) {
+          return safeErrorResponse(res, 403, "Hanya Administrator atau Pengurus RT yang dapat menanggapi laporan.");
+        }
+        if (!id) return safeErrorResponse(res, 400, "ID aspirasi wajib diisi.");
+
+        const updated = await store.updateAspirasi({ id, pelapor, kategori, judul, status, urgensi, tanggapan });
+        if (!updated) {
+          return safeErrorResponse(res, 404, "Laporan tidak ditemukan.");
+        }
+        return res.status(200).json({ success: true, version: updated.version, data: updated.data });
+      }
 
       if (!pelapor || !judul) {
         return safeErrorResponse(res, 400, "Nama pelapor dan rincian laporan wajib diisi.");
       }
-
-      // Length validations
       const lengthErrors = [
         validateStringLength(pelapor, 'Nama Pelapor', 150),
         validateStringLength(kategori, 'Kategori', 100),
         validateStringLength(judul, 'Rincian Laporan', 1000),
-        validateStringLength(urgensi, 'Urgensi', 50),
+        validateStringLength(urgensi, 'Urgensi', 50)
       ].filter(Boolean);
-
       if (lengthErrors.length > 0) {
         return safeErrorResponse(res, 400, lengthErrors[0]);
       }
 
-      const generatedId = `ASP-${Date.now().toString().slice(-4)}`;
-
-      const insertQuery = `
-        INSERT INTO aspirasi_warga (id, pelapor, kategori, judul, tanggal, status, tanggapan, urgensi)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        RETURNING *;
-      `;
-
-      const values = [
-        generatedId,
-        pelapor,
-        kategori || 'Fasilitas Umum',
-        judul,
-        new Date().toISOString().slice(0, 10),
-        'Diproses',
-        'Laporan telah diterima sistem dan dalam penanganan pengurus RT.',
-        urgensi || 'Sedang'
-      ];
-
-      const result = await db.query(insertQuery, values);
-
+      const created = await store.createAspirasi(
+        { id, pelapor, kategori, judul, tanggal, urgensi },
+        `${user.nama} (${user.role})`
+      );
       return res.status(201).json({
         success: true,
-        message: "Laporan fasilitas berhasil dikirim ke pengurus RT!",
-        data: result.rows[0]
+        version: created.version,
+        message: "Laporan fasilitas berhasil dikirim ke database!",
+        data: created.data
       });
     } catch (error) {
-      return safeErrorResponse(res, 500, "Gagal mengirim aspirasi.", error);
+      return safeErrorResponse(res, 500, "Gagal memproses laporan aspirasi.", error);
     }
   }
 

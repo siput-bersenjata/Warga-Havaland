@@ -106,34 +106,38 @@ VALUES
 ('TRX-202608-012', '2026-08-28', 'keluar', 'Fasilitas & PJU', 'Maintenance Berkala Barrier Gate Otomatis & Servis 8 Titik CCTV', 1450000, 'Transfer Vendor', 'Koor Keamanan', 'INV-CCTV-MLG', 'Verified', 'Pembersihan lensa dome, ganti kabel LAN pos satpam')
 ON CONFLICT (id) DO NOTHING;
 
--- Seed Warga Havaland (25 Warga)
+-- Seed Warga Havaland (29 Warga)
 INSERT INTO warga_havaland (id, blok, cluster, nama_kk, status_hunian, jabatan, jumlah_jiwa, kontak, plat_kendaraan, status_iuran, iuran_bulan_ini, terakhir_bayar)
 VALUES
 ('W-D01', 'D1', 'Blok D (Jl. Havaland)', 'Bu Tutik', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
-('W-D02', 'D2', 'Blok D (Jl. Havaland)', 'Bu Wati', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
-('W-D05', 'D5', 'Blok D (Jl. Havaland)', 'Bu Ami', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-D02', 'D2', 'Blok D (Jl. Havaland)', 'Bu Wati / Pak Herman', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-D05', 'D5', 'Blok D (Jl. Havaland)', 'Bu Ami / Pak Tama', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
 ('W-D06', 'D6', 'Blok D (Jl. Havaland)', 'Bu Ana', 'Tetap', 'Warga', 2, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
 ('W-D08', 'D8', 'Blok D (Jl. Havaland)', 'Bu Diah', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
 ('W-D09', 'D9', 'Blok D (Jl. Havaland)', 'Bu Dewi', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
-('W-D10', 'D10', 'Blok D (Jl. Havaland)', 'Bu Shinta', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
-('W-E04', 'E4', 'Blok E (Jl. Havaland)', 'Bu Gini', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Belum', false, 'Agustus 2026'),
-('W-F04', 'F4', 'Blok F (Jl. Havaland)', 'Bu Tere', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
-('W-F05', 'F5', 'Blok F (Jl. Havaland)', 'Bu Ratna', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-D10N', 'D10', 'Blok D (Jl. Havaland)', 'Bu Shinta / Pak Sofian', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-E04', 'E4', 'Blok E (Jl. Havaland)', 'Bu Gini / Pak Di', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Belum', false, 'Agustus 2026'),
+('W-D10', 'F2', 'Blok F (Jl. Havaland)', 'Sovian', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Belum', false, 'September 2026'),
+('W-F04', 'F4', 'Blok F (Jl. Havaland)', 'Bu Tere / Pak Din', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-F04-2', 'F4', 'Blok F (Jl. Havaland)', 'Bu Irma', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-F05', 'F5', 'Blok F (Jl. Havaland)', 'Bu Ratna / Pak Lukman', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
 ('W-F06', 'F6', 'Blok F (Jl. Havaland)', 'Bu Irma', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
-('W-F07', 'F7', 'Blok F (Jl. Havaland)', 'Bu Maria', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
-('W-G02', 'G2', 'Blok G (Jl. Havaland)', 'Bu Pungky', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
-('W-G04', 'G4', 'Blok G (Jl. Havaland)', 'Bu Aisyah', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-F07', 'F7', 'Blok F (Jl. Havaland)', 'Bu Maria / Pak Danu', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-F08', 'F8', 'Blok F (Jl. Havaland)', 'Pak Toto', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-G02', 'G2', 'Blok G (Jl. Havaland)', 'Bu Pungki / Pak Doni', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-G04', 'G4', 'Blok G (Jl. Havaland)', 'Bu Aisyah / Pak Hendra', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
 ('W-G05', 'G5', 'Blok G (Jl. Havaland)', 'Bu Mely', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
-('W-G06', 'G6', 'Blok G (Jl. Havaland)', 'Bu Jean', 'Tetap', 'Warga', 2, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-G06', 'G6', 'Blok G (Jl. Havaland)', 'Bu Jean / Pak Andre', 'Tetap', 'Warga', 2, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
 ('W-G07', 'G7', 'Blok G (Jl. Havaland)', 'Bu Melda', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Belum', false, 'Agustus 2026'),
-('W-H06', 'H6', 'Blok H (Jl. Havaland)', 'Bu Lina', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-H03', 'H3', 'Blok H (Jl. Havaland)', 'Bu Icha', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-H06', 'H6', 'Blok H (Jl. Havaland)', 'Bu Lina / Pak Dodik', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
 ('W-H10', 'H10', 'Blok H (Jl. Havaland)', 'Bu Iin', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
 ('W-I03', 'I3', 'Blok I (Jl. Havaland)', 'Bu Nia', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
-('W-I08', 'I8', 'Blok I (Jl. Havaland)', 'Bu Lia', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
-('W-J01', 'J1', 'Blok J (Jl. Havaland)', 'Bu Sulaicha', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
-('W-J07', 'J7', 'Blok J (Jl. Havaland)', 'Bu Sulis', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
-('W-J10', 'J10', 'Blok J (Jl. Havaland)', 'Bu Tanti', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Belum', false, 'Agustus 2026'),
-('W-I1011', 'I10-11', 'Blok I (Jl. Havaland)', 'Bu Natali', 'Tetap', 'Warga', 5, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026')
+('W-I08', 'I8', 'Blok I (Jl. Havaland)', 'Bu Lia / Pak Wandi', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-I1011', 'I10-11', 'Blok I (Jl. Havaland)', 'Bu Natali', 'Tetap', 'Warga', 5, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-J01', 'J1', 'Blok J (Jl. Havaland)', 'Bu Sulaichah / Pak Fatkur', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-J07', 'J7', 'Blok J (Jl. Havaland)', 'Bu Sulis / Pak Irul', 'Tetap', 'Warga', 4, '-', '["-"]'::jsonb, 'Lunas', true, 'September 2026'),
+('W-J10', 'J10', 'Blok J (Jl. Havaland)', 'Bu Tanti / Pak Reo', 'Tetap', 'Warga', 3, '-', '["-"]'::jsonb, 'Belum', false, 'Agustus 2026')
 ON CONFLICT (id) DO NOTHING;
 
 -- Seed Aspirasi

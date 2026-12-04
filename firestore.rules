@@ -1,0 +1,241 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model & Security Architecture (Warga Havaland)
+// ===============================================================
+//
+// Access Model (Server-Only):
+//   - All Firestore reads and writes across all 9 collections execute
+//     exclusively server-side via Vercel Serverless Functions (/api/*)
+//     and administrative scripts using `firebase-admin` (Service Account),
+//     which bypasses Firestore Security Rules.
+//   - Authentication and RBAC (`Administrator RT` / `Admin RT`,
+//     `Bendahara RT`, `Pengurus RT`, `Warga Tetap`) are enforced in
+//     `lib/auth.js` via stateless HMAC-SHA256 bearer tokens.
+//   - There is NO Firebase Client SDK usage in the browser. Therefore,
+//     every direct client read/write (unauthenticated or Firebase Auth)
+//     is unconditionally denied across all collections and nested paths.
+//
+// Collection: portal_meta
+// Document ID: metadata key (e.g. `data_version`, `seeded_slides`, `seeded_kontak`, `seeded_usulan`, `seeded_all_20_gmap_slides_v1`)
+// Fields:
+//   - key: string (required) - Metadata entry key
+//   - val_int: number (optional) - Integer counter / state flag
+//   - val_text: string (optional) - Metadata text value
+//   - updated_at: string (optional) - ISO-8601 timestamp
+//
+// Collection: transaksi_kas
+// Document ID: `TRX-...`
+// Fields:
+//   - id: string (required, immutable) - Transaction ID
+//   - tanggal: string (required) - ISO date YYYY-MM-DD
+//   - jenis: string (required, 'masuk' | 'keluar') - Transaction type
+//   - kategori: string (required, <= 100 chars) - Category
+//   - uraian: string (required, <= 500 chars) - Description
+//   - nominal: number (required, 1..999999999999) - Amount in IDR
+//   - metode: string (optional, <= 50 chars) - Payment method
+//   - pj: string (optional, <= 100 chars) - Person in charge
+//   - bukti: string (optional, <= 100 chars) - Receipt reference
+//   - bukti_foto: string (optional) - Storage URL or bounded image data URL
+//   - status: string (optional) - Verification status (e.g. 'Verified')
+//   - catatan: string (optional, <= 500 chars) - Notes
+//   - is_backdate: bool (optional) - Backdate flag
+//   - recorded_date: string (optional) - Recorded ISO date
+//   - backdate_note: string (optional, <= 500 chars) - Backdate reason
+//   - created_by: string (optional, immutable) - Creator identity
+//   - updated_by: string (optional) - Last editor identity
+//   - created_at: string (required, immutable) - ISO-8601 timestamp
+//   - updated_at: string (required) - ISO-8601 timestamp
+//
+// Collection: warga_havaland (Contains Resident PII)
+// Document ID: `W-...`
+// Fields:
+//   - id: string (required, immutable) - Resident record ID
+//   - blok: string (required, <= 20 chars) - House block code
+//   - cluster: string (required) - Cluster name
+//   - nama_kk: string (required, <= 150 chars, PII) - Household head name
+//   - status_hunian: string (optional) - Residency status
+//   - jabatan: string (optional) - Community role
+//   - jumlah_jiwa: number (optional) - Household member count
+//   - kontak: string (optional, PII) - Phone/WhatsApp contact
+//   - plat_kendaraan: list (optional, PII) - Vehicle plate numbers (strings)
+//   - status_iuran: string (optional) - Dues status ('Lunas' | 'Belum')
+//   - iuran_bulan_ini: bool (optional) - Current month dues flag
+//   - terakhir_bayar: string (optional) - Last payment period
+//   - updated_at: string (required) - ISO-8601 timestamp
+//
+// Collection: kegiatan_rutin
+// Document ID: `ACT-...`
+// Fields:
+//   - id: string (required, immutable) - Activity ID
+//   - judul: string (required, <= 200 chars) - Activity title
+//   - kategori: string (required, 'Guyupan' | 'Olahraga' | 'Kebersihan' | 'Keagamaan' | 'Pertemuan')
+//   - tipe: string (optional) - Activity type
+//   - frekuensi: string (optional) - Schedule frequency
+//   - waktu_next: string (optional) - Next scheduled date/time
+//   - lokasi: string (optional, <= 200 chars) - Venue
+//   - koordinator: string (optional, <= 150 chars) - Coordinator
+//   - deskripsi: string (optional) - Description
+//   - status_badge: string (optional) - Status badge label
+//   - jadwal_piket: list (optional) - Legacy migrated schedule list
+//   - created_by: string (optional, immutable) - Creator identity
+//   - created_at: string (required, immutable) - ISO-8601 timestamp
+//   - updated_at: string (required) - ISO-8601 timestamp
+//
+// Collection: aspirasi_warga (Contains Reporter Identity)
+// Document ID: `ASP-...`
+// Fields:
+//   - id: string (required, immutable) - Report ID
+//   - pelapor: string (required, <= 150 chars) - Reporter name/block
+//   - kategori: string (required, <= 100 chars) - Report category
+//   - judul: string (required, <= 1000 chars) - Report summary/details
+//   - tanggal: string (required) - ISO date YYYY-MM-DD
+//   - status: string (required) - Processing status
+//   - tanggapan: string (optional) - Management response
+//   - urgensi: string (optional, <= 50 chars) - Urgency level
+//   - created_by: string (optional, immutable) - Creator identity
+//   - created_at: string (required, immutable) - ISO-8601 timestamp
+//   - updated_at: string (required) - ISO-8601 timestamp
+//
+// Collection: kontak_darurat
+// Document ID: `KTK-...`
+// Fields:
+//   - id: string (required, immutable) - Contact ID
+//   - nama: string (required, <= 150 chars) - Contact name
+//   - role: string (optional, <= 150 chars) - Service/community role
+//   - nomor: string (required, <= 60 chars) - Phone number
+//   - wa: string (optional) - WhatsApp digits
+//   - icon: string (optional) - UI icon key
+//   - sort_order: number (optional) - Display order
+//   - created_at: string (required, immutable) - ISO-8601 timestamp
+//   - updated_at: string (required) - ISO-8601 timestamp
+//
+// Collection: usulan_ide
+// Document ID: `IDE-...`
+// Fields:
+//   - id: string (required, immutable) - Proposal ID
+//   - judul: string (required, <= 250 chars) - Proposal title
+//   - kategori: string (required) - Proposal category
+//   - deskripsi: string (required) - Proposal details
+//   - pengusul: string (optional) - Proposer name
+//   - blok: string (optional) - Proposer block
+//   - tanggal: string (required) - ISO date YYYY-MM-DD
+//   - dukungan: number (required, >= 0) - Support vote count
+//   - status: string (required) - Discussion/approval status
+//   - created_at: string (required, immutable) - ISO-8601 timestamp
+//   - updated_at: string (required) - ISO-8601 timestamp
+//
+// Collection: slides_beranda
+// Document ID: `slide-...`
+// Fields:
+//   - id: string (required, immutable) - Slide ID
+//   - title: string (required) - Slide title
+//   - description: string (optional) - Slide caption
+//   - url: string (required) - Image path or Storage URL
+//   - full_url: string (optional) - Full-resolution image URL
+//   - badge: string (optional) - Display badge
+//   - source: string (optional) - Media source label
+//   - maps_url: string (optional) - Reference Google Maps URL
+//   - order_index: number (required) - Display order index
+//   - added_by: string (optional) - Creator name
+//   - created_at: string (required, immutable) - ISO-8601 timestamp
+//
+// Collection: pengguna_havaland (SENSITIVE: Password Hashes & RBAC Roles)
+// Document ID: `USR-...`
+// Fields:
+//   - id: string (required, immutable) - Account ID
+//   - username: string (required, 3..30 chars lowercase alphanumeric/underscore)
+//   - password_hash: string (required, SHA-256 hex digest - NEVER expose to clients)
+//   - nama: string (required, 2..100 chars) - Display name
+//   - role: string (required, 'Warga Tetap' | 'Pengurus RT' | 'Bendahara RT' | 'Administrator RT')
+//   - blok: string (optional, <= 20 chars) - Block code
+//   - is_admin: bool (required) - Admin flag
+//   - created_at: string (required, immutable) - ISO-8601 timestamp
+//   - updated_at: string (required) - ISO-8601 timestamp
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Explicit server-only lockdown for every known application collection
+    // (covers direct documents as well as any nested subcollection paths).
+
+    match /portal_meta/{docId} {
+      allow read, write: if false;
+
+      match /{nestedPath=**} {
+        allow read, write: if false;
+      }
+    }
+
+    match /transaksi_kas/{docId} {
+      allow read, write: if false;
+
+      match /{nestedPath=**} {
+        allow read, write: if false;
+      }
+    }
+
+    match /warga_havaland/{docId} {
+      allow read, write: if false;
+
+      match /{nestedPath=**} {
+        allow read, write: if false;
+      }
+    }
+
+    match /kegiatan_rutin/{docId} {
+      allow read, write: if false;
+
+      match /{nestedPath=**} {
+        allow read, write: if false;
+      }
+    }
+
+    match /aspirasi_warga/{docId} {
+      allow read, write: if false;
+
+      match /{nestedPath=**} {
+        allow read, write: if false;
+      }
+    }
+
+    match /kontak_darurat/{docId} {
+      allow read, write: if false;
+
+      match /{nestedPath=**} {
+        allow read, write: if false;
+      }
+    }
+
+    match /usulan_ide/{docId} {
+      allow read, write: if false;
+
+      match /{nestedPath=**} {
+        allow read, write: if false;
+      }
+    }
+
+    match /slides_beranda/{docId} {
+      allow read, write: if false;
+
+      match /{nestedPath=**} {
+        allow read, write: if false;
+      }
+    }
+
+    match /pengguna_havaland/{docId} {
+      allow read, write: if false;
+
+      match /{nestedPath=**} {
+        allow read, write: if false;
+      }
+    }
+
+    // Default-deny catch-all for any unlisted collections, nested paths,
+    // and collection group queries.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

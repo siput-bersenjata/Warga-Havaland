@@ -15,6 +15,10 @@ backups/
 
 # Vercel deployment cache
 .vercel/
-
 .vercel
 .env*
+
+# Firebase local & credentials
+.firebase/
+serviceAccount*.json
+firebase-service-account*.json

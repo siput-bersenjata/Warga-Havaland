@@ -1,0 +1,18 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Upload & hapus hanya lewat Admin SDK di API server (/api/transaksi & /api/slides).
+    // Foto kwitansi dan slide dapat dibuka secara langsung melalui URL resmi.
+    match /kwitansi/{allPaths=**} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /slides/{allPaths=**} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

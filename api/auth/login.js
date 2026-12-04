@@ -1,7 +1,7 @@
 /**
  * Auth API Endpoint — POST /api/auth/login, POST /api/auth/logout, GET /api/auth/me
  */
-const { authenticate, validateToken, revokeToken, setCorsHeaders, handlePreflight, safeErrorResponse } = require('../middleware/auth');
+const { authenticate, validateToken, revokeToken, setCorsHeaders, handlePreflight, safeErrorResponse } = require('../../lib/auth');
 
 module.exports = async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json');

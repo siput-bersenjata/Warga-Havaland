@@ -1,8 +1,11 @@
-const db = require('./db');
-const { setCorsHeaders, handlePreflight, safeErrorResponse } = require('./middleware/auth');
+const store = require('../lib/store');
+const { setCorsHeaders, handlePreflight, safeErrorResponse } = require('../lib/auth');
 
 module.exports = async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
   setCorsHeaders(res);
 
   if (handlePreflight(req, res)) return;
@@ -11,44 +14,57 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
-  if (!db.isConfigured) {
+  if (!store.isConfigured) {
     return res.status(200).json({
       connected: false,
-      message: "Database belum terhubung ke Vercel Postgres/Supabase. Menggunakan data lokal.",
+      message: "Database belum terhubung ke Firebase atau Neon PostgreSQL.",
       source: "local"
     });
   }
 
   try {
-    // 1. Ambil transaksi dari database
-    const trxRes = await db.query('SELECT * FROM transaksi_kas ORDER BY tanggal DESC, created_at DESC');
-    
-    // 2. Ambil aspirasi dari database
-    const aspRes = await db.query('SELECT * FROM aspirasi_warga ORDER BY tanggal DESC, created_at DESC');
+    await store.ensureReady();
+    const version = await store.getDataVersion();
+    const source = store.getSourceLabel();
 
-    // 3. Hitung saldo dan rekap kas terkini
+    // Fast version check for real-time cross-device polling (hanya 1 baca metadata versi)
+    const clientSince = req.query && req.query.since !== undefined ? Number(req.query.since) : null;
+    if (clientSince !== null && !isNaN(clientSince) && clientSince === version) {
+      return res.status(200).json({
+        connected: true,
+        source,
+        version,
+        unchanged: true
+      });
+    }
+
+    const { transaksi, aspirasi, warga, kegiatan, kontak, usulanIde, slides } = await store.getAllData();
+
     let totalMasuk = 0;
     let totalKeluar = 0;
-    trxRes.rows.forEach(t => {
-      const nom = parseInt(t.nominal, 10) || 0;
-      if (t.jenis === 'masuk') totalMasuk += nom;
-      else totalKeluar += nom;
+    transaksi.forEach(t => {
+      if (t.jenis === 'masuk') totalMasuk += t.nominal;
+      else totalKeluar += t.nominal;
     });
-
-    const saldo = 43900000 + (totalMasuk - totalKeluar);
 
     return res.status(200).json({
       connected: true,
-      source: "postgres",
-      transaksi: trxRes.rows,
-      aspirasi: aspRes.rows,
+      source,
+      version,
+      unchanged: false,
+      transaksi,
+      aspirasi,
+      warga,
+      kegiatan,
+      kontak,
+      usulanIde,
+      slides,
       kasSummary: {
-        saldoSaatIni: saldo,
+        saldoSaatIni: totalMasuk - totalKeluar,
         pemasukanBulanIni: totalMasuk,
         pengeluaranBulanIni: totalKeluar,
-        targetIuranBulanIni: 15750000,
-        wargaSudahBayar: 41,
-        totalKK: 45
+        totalKK: warga.length,
+        wargaSudahBayar: warga.filter(w => w.iuranBulanIni).length
       }
     });
   } catch (error) {

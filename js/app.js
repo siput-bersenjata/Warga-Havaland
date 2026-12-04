@@ -5,26 +5,37 @@
 
 const HavalandApp = {
   activeTab: "beranda",
-  currentTheme: "dark",
+  activeFinanceSubTab: "ringkasan",
+  currentTheme: "light",
+  wargaViewMode: "grid",
+  currentKegiatanFilter: "semua",
   filteredTransaksi: [],
   filteredWarga: [],
   selectedWargaIuran: null,
   currentBlokFilter: "semua",
   activeAutocompleteIndex: -1,
   currentMatchingWarga: [],
-  currentFilterPeriode: "bulan-ini",
+  currentFilterPeriode: "semua",
   filterCustomStartDate: "",
   filterCustomEndDate: "",
+  isCloudConnected: false,
+  cloudDataVersion: null,
+  _isMutatingCloud: false,
+  _pendingMutations: 0,
+  _mutationSeq: 0,
+  _realtimeTimer: null,
 
   // Inisialisasi Aplikasi
   init() {
     this.initTheme();
+    this.initWargaView();
+    this.loadPersistedData();
     HavalandSettings.init();
     HavalandAuth.init();
     HavalandProposals.init();
     HavalandUserManagement.init();
     HavalandSlider.init();
-    this.loadPersistedData();
+    this.syncRekeningInfo();
     this.renderKPIs();
     this.renderMiniChart();
     this.renderExpenseAllocations();
@@ -38,82 +49,348 @@ const HavalandApp = {
     this.initAutocomplete();
     this.initDateInputs();
 
-    // Coba hubungkan ke Cloud Database Vercel Postgres jika aktif
-    this.fetchCloudData();
+    // Coba hubungkan ke Cloud Database Neon PostgreSQL & mulai sinkronisasi realtime
+    this.fetchCloudData(false);
+    this.startRealtimeSync();
 
     // Listener URL hash & popstate
     window.addEventListener("hashchange", () => {
       const hash = window.location.hash.replace("#", "");
-      if (hash && ["beranda", "kas", "rincian", "kegiatan", "warga", "kontak"].includes(hash)) {
+      if (hash && ["beranda", "keuangan", "kas", "rincian", "kegiatan", "warga", "kontak"].includes(hash)) {
         this.navigate(hash, false);
       }
     });
 
-    // Keyboard ESC to close modals
+    // Keyboard ESC to close modals and lightbox
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
+        const lightbox = document.getElementById("modal-lightbox-slide");
+        if (lightbox && lightbox.classList.contains("active") && typeof HavalandSlider !== "undefined") {
+          HavalandSlider.closeLightbox();
+        }
         document.querySelectorAll(".modal-overlay.active").forEach(m => m.classList.remove("active"));
         document.body.style.overflow = "";
       }
     });
 
     const initialHash = window.location.hash.replace("#", "");
-    if (initialHash && ["beranda", "kas", "rincian", "kegiatan", "warga", "kontak"].includes(initialHash)) {
+    if (initialHash && ["beranda", "keuangan", "kas", "rincian", "kegiatan", "warga", "kontak"].includes(initialHash)) {
       this.navigate(initialHash, false);
     }
     this.initialized = true;
+    this.initScroll3DParallax();
     HavalandAuth.updateUI();
   },
 
-  // Sinkronisasi data dari Vercel Cloud Database
-  async fetchCloudData() {
-    try {
-      const res = await fetch("/api/data");
-      if (res.ok) {
-        const data = await res.json();
-        if (data.connected && data.transaksi && data.transaksi.length > 0) {
-          console.log("Terhubung ke Vercel Cloud Database!");
-          HavalandData.transaksi = data.transaksi;
-          if (data.aspirasi) HavalandData.aspirasi = data.aspirasi;
-          if (data.kasSummary) HavalandData.kasSummary = { ...HavalandData.kasSummary, ...data.kasSummary };
-          
-          this.renderKPIs();
-          this.renderMiniChart();
-          this.renderExpenseAllocations();
-          this.renderBerandaHighlights();
-          this.renderTransaksi();
-          this.renderAspirasi();
+  // Inisialisasi efek latar 3D saat scrolling (dinonaktifkan di Mode Ringan / Reduced Motion)
+  initScroll3DParallax() {
+    this._scroll3DRaf = null;
+    this._pointerTiltX = 0;
+    this._pointerTiltY = 0;
 
-          const badge = document.querySelector(".live-badge");
-          if (badge) {
-            badge.innerHTML = `<span class="pulse-dot" style="background:#10B981;"></span><span>Cloud DB Aktif</span>`;
-            badge.setAttribute("title", "Terhubung ke Database Cloud Vercel");
-          }
+    const scheduleUpdate = () => {
+      if (this._scroll3DRaf) return;
+      this._scroll3DRaf = window.requestAnimationFrame(() => {
+        this._scroll3DRaf = null;
+        this.updateScroll3D();
+      });
+    };
+
+    window.addEventListener("scroll", scheduleUpdate, { passive: true });
+    window.addEventListener("resize", scheduleUpdate, { passive: true });
+
+    if (window.matchMedia && !window.matchMedia("(pointer: coarse)").matches) {
+      window.addEventListener("pointermove", (e) => {
+        const w = window.innerWidth || 1;
+        const h = window.innerHeight || 1;
+        this._pointerTiltX = ((e.clientX / w) - 0.5) * 2;
+        this._pointerTiltY = ((e.clientY / h) - 0.5) * 2;
+        scheduleUpdate();
+      }, { passive: true });
+    }
+
+    this.updateScroll3D();
+  },
+
+  updateScroll3D() {
+    const stage = document.getElementById("bg-3d-stage");
+    if (!stage) return;
+
+    const layers = stage.querySelectorAll(".bg-3d-layer");
+    const reduceMotion = document.body.classList.contains("lite-mode") ||
+      (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+    if (reduceMotion) {
+      layers.forEach(el => {
+        el.style.transform = "";
+      });
+      return;
+    }
+
+    const scrollY = window.scrollY || window.pageYOffset || 0;
+    const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    const progress = Math.min(1, Math.max(0, scrollY / maxScroll));
+    const px = this._pointerTiltX || 0;
+    const py = this._pointerTiltY || 0;
+
+    layers.forEach(el => {
+      const depth = parseFloat(el.getAttribute("data-depth") || "0.2");
+      const yShift = -(scrollY * depth * 0.24);
+      const zShift = Math.round(scrollY * depth * 0.12);
+
+      if (el.classList.contains("bg-3d-grid")) {
+        const rx = (62 - progress * 8 - py * 1.8).toFixed(2);
+        const rz = (-8 + progress * 4 + px * 1.4).toFixed(2);
+        el.style.transform = `perspective(1100px) rotateX(${rx}deg) rotateZ(${rz}deg) translate3d(${(px * -10).toFixed(1)}px, ${(yShift * 0.55).toFixed(1)}px, ${(-140 + zShift * 0.4).toFixed(1)}px)`;
+      } else if (el.classList.contains("bg-3d-monolith-a")) {
+        const rx = (16 + progress * 10 - py * 4).toFixed(2);
+        const ry = (-24 + progress * 12 + px * 5).toFixed(2);
+        el.style.transform = `translate3d(${(px * 16).toFixed(1)}px, ${yShift.toFixed(1)}px, ${(-90 + zShift).toFixed(1)}px) rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(${(6 - progress * 5).toFixed(2)}deg)`;
+      } else if (el.classList.contains("bg-3d-monolith-b")) {
+        const rx = (-14 - progress * 9 + py * 4).toFixed(2);
+        const ry = (26 - progress * 14 + px * 5).toFixed(2);
+        el.style.transform = `translate3d(${(px * -14).toFixed(1)}px, ${yShift.toFixed(1)}px, ${(-60 + zShift * 1.2).toFixed(1)}px) rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(${(-8 + progress * 6).toFixed(2)}deg)`;
+      } else if (el.classList.contains("bg-3d-monolith-c")) {
+        const rx = (18 - progress * 8 - py * 3).toFixed(2);
+        const ry = (20 + progress * 10 - px * 4).toFixed(2);
+        el.style.transform = `translate3d(${(px * 12).toFixed(1)}px, ${(yShift * 0.9).toFixed(1)}px, ${(-40 + zShift * 0.9).toFixed(1)}px) rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(${(-5 + progress * 4).toFixed(2)}deg)`;
+      } else {
+        el.style.transform = `translate3d(${(px * -8).toFixed(1)}px, ${(yShift * 0.4).toFixed(1)}px, -200px)`;
+      }
+    });
+  },
+
+  // =========================================================================
+  // REAL-TIME CLOUD DATABASE SYNC (NEON POSTGRESQL)
+  // =========================================================================
+  async syncCloudMutation(endpoint, method = "POST", body = null) {
+    if (!this.isCloudConnected) return { offline: true };
+
+    const token = (typeof HavalandAuth !== "undefined" && HavalandAuth.getToken) ? HavalandAuth.getToken() : null;
+    if (!token || !token.includes(".")) {
+      if (typeof HavalandAuth !== "undefined" && HavalandAuth.isLoggedIn()) {
+        HavalandUtils.showToast(
+          "Perlu Login Ulang",
+          "Sesi lokal lama tidak memiliki token Cloud DB. Silakan masuk kembali agar perubahan tersinkron ke semua perangkat.",
+          "warning"
+        );
+        HavalandAuth.clearSession();
+        HavalandAuth.updateUI();
+        HavalandAuth.openLoginModal();
+      }
+      return { unauthorized: true };
+    }
+
+    let targetUrl = endpoint;
+    if (method === "DELETE" && body && body.id && !String(endpoint).includes("?")) {
+      targetUrl = `${endpoint}?id=${encodeURIComponent(body.id)}`;
+    }
+
+    this._pendingMutations = (this._pendingMutations || 0) + 1;
+    this._mutationSeq = (this._mutationSeq || 0) + 1;
+    this._isMutatingCloud = true;
+    try {
+      const res = await fetch(targetUrl, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`
+        },
+        body: body ? JSON.stringify(body) : undefined
+      });
+      const json = await res.json().catch(() => ({}));
+
+      if (res.status === 401) {
+        HavalandUtils.showToast(
+          "Sesi Berakhir",
+          json.error || "Silakan login ulang agar perubahan tersinkron ke database cloud.",
+          "warning"
+        );
+        if (typeof HavalandAuth !== "undefined") {
+          HavalandAuth.clearSession();
+          HavalandAuth.updateUI();
+          HavalandAuth.openLoginModal();
+        }
+        return { unauthorized: true };
+      }
+
+      if (!res.ok || json.success === false) {
+        HavalandUtils.showToast("Gagal Simpan ke Database", json.error || json.message || "Perubahan gagal dikirim ke server.", "error");
+        return { error: true, json };
+      }
+
+      if (json.version !== undefined && json.version !== null) {
+        const nextVer = Number(json.version);
+        if (this.cloudDataVersion === null || nextVer > this.cloudDataVersion) {
+          this.cloudDataVersion = nextVer;
         }
       }
-    } catch (e) {
-      console.log("Berjalan dalam mode lokal / offline (Database Vercel belum aktif).");
+      return { ok: true, json };
+    } catch (err) {
+      HavalandUtils.showToast("Koneksi Cloud Terganggu", "Perubahan disimpan di perangkat ini dan akan disinkronkan saat online.", "warning");
+      return { networkError: true };
+    } finally {
+      this._pendingMutations = Math.max(0, (this._pendingMutations || 1) - 1);
+      this._isMutatingCloud = this._pendingMutations > 0;
     }
   },
 
-  // Inisialisasi Tema (Dark / AMOLED / Light Mode - Default: Gelap)
+  startRealtimeSync() {
+    if (this._realtimeTimer) clearInterval(this._realtimeTimer);
+    this._realtimeIntervalMs = 4000;
+
+    this._realtimeTimer = setInterval(() => {
+      if (document.visibilityState === "visible" && this._pendingMutations === 0 && !this._isMutatingCloud && this.isCloudConnected) {
+        this.fetchCloudData(true);
+      }
+    }, this._realtimeIntervalMs);
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && this._pendingMutations === 0 && !this._isMutatingCloud) {
+        this.fetchCloudData(true);
+      }
+    });
+
+    window.addEventListener("focus", () => {
+      if (this._pendingMutations === 0 && !this._isMutatingCloud) {
+        this.fetchCloudData(true);
+      }
+    });
+  },
+
+  // Sinkronisasi data dari Neon PostgreSQL Cloud Database (penuh + pengecekan versi)
+  async fetchCloudData(onlyIfChanged = true) {
+    const seqAtStart = this._mutationSeq || 0;
+    try {
+      const hasVer = onlyIfChanged && this.cloudDataVersion !== null;
+      const url = hasVer ? `/api/data?since=${encodeURIComponent(this.cloudDataVersion)}` : "/api/data";
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) return;
+
+      const data = await res.json();
+      if (!data || !data.connected) return;
+
+      this.isCloudConnected = true;
+      if (this._pendingMutations > 0 || seqAtStart !== (this._mutationSeq || 0)) {
+        return;
+      }
+      if (typeof HavalandSlider !== "undefined" && typeof HavalandSlider.flushUnsyncedSlides === "function") {
+        HavalandSlider.flushUnsyncedSlides();
+      }
+      if (data.unchanged) return;
+
+      if (data.version !== undefined) {
+        const srvVer = Number(data.version);
+        if (this.cloudDataVersion !== null && srvVer < this.cloudDataVersion) {
+          return;
+        }
+        this.cloudDataVersion = srvVer;
+      }
+
+      // Hydrate all 7 domain stores straight from server (mempertahankan foto yang sudah di-lazy-load di sesi ini)
+      if (Array.isArray(data.transaksi)) {
+        const cachedPhotosById = new Map();
+        (HavalandData.transaksi || []).forEach(prev => {
+          if (prev && prev.id && prev.buktiFoto) {
+            cachedPhotosById.set(prev.id, prev.buktiFoto);
+          }
+        });
+        HavalandData.transaksi = data.transaksi.map(t => {
+          const normalized = this.normalizeTransaksi(t);
+          if (!normalized.buktiFoto && normalized.hasBuktiFoto && cachedPhotosById.has(normalized.id)) {
+            normalized.buktiFoto = cachedPhotosById.get(normalized.id);
+          }
+          return normalized;
+        });
+        this.sortTransaksiList();
+        HavalandUtils.saveStorage("custom_transaksi_v2", HavalandData.transaksi);
+      }
+      if (Array.isArray(data.aspirasi)) {
+        HavalandData.aspirasi = data.aspirasi;
+        HavalandUtils.saveStorage("custom_aspirasi_v2", HavalandData.aspirasi);
+      }
+      if (Array.isArray(data.warga) && data.warga.length > 0) {
+        HavalandData.warga = data.warga;
+        HavalandUtils.saveStorage("custom_warga_v2", HavalandData.warga);
+      }
+      if (Array.isArray(data.kegiatan)) {
+        HavalandData.kegiatan = data.kegiatan;
+        HavalandUtils.saveStorage("custom_kegiatan_v2", HavalandData.kegiatan);
+      }
+      if (Array.isArray(data.kontak)) {
+        HavalandData.profile.kontakDarurat = data.kontak;
+        HavalandUtils.saveStorage("custom_kontak_v1", HavalandData.profile.kontakDarurat);
+      }
+      if (Array.isArray(data.usulanIde)) {
+        HavalandData.usulanIde = data.usulanIde;
+        HavalandUtils.saveStorage("custom_usulan", HavalandData.usulanIde);
+      }
+
+      if (Array.isArray(data.slides) && typeof HavalandSlider !== "undefined") {
+        const normalizedCloudSlides = HavalandSlider.normalizeSlideList
+          ? HavalandSlider.normalizeSlideList(data.slides)
+          : data.slides;
+        const finalSlides = HavalandSlider.mergeWithUnsyncedSlides
+          ? HavalandSlider.mergeWithUnsyncedSlides(normalizedCloudSlides, !onlyIfChanged)
+          : normalizedCloudSlides;
+
+        const slidesChanged = JSON.stringify(HavalandSlider.slides.map(s => (s.id || "") + (s.title || "") + (s.url || ""))) !==
+          JSON.stringify(finalSlides.map(s => (s.id || "") + (s.title || "") + (s.url || "")));
+        const modalManageActive = document.getElementById("modal-kelola-slides")?.classList.contains("active");
+        const modalAddActive = document.getElementById("modal-tambah-slide")?.classList.contains("active");
+        const lightboxActive = document.getElementById("modal-lightbox-slide")?.classList.contains("active");
+        HavalandSlider.slides = finalSlides;
+        HavalandSlider.saveSlides();
+        if (slidesChanged && !modalAddActive && !lightboxActive) {
+          HavalandSlider.render();
+          if (modalManageActive) HavalandSlider.renderManageList();
+        }
+      }
+
+      this.recalculateSummary();
+      if (data.kasSummary) {
+        HavalandData.kasSummary = { ...HavalandData.kasSummary, ...data.kasSummary };
+      }
+
+      this.renderKPIs();
+      this.renderMiniChart();
+      this.renderExpenseAllocations();
+      this.renderBerandaHighlights();
+      this.filterTransaksi();
+      this.renderKegiatan(this.currentKegiatanFilter || "semua");
+      this.filterWarga();
+      this.renderKontak();
+      this.renderAspirasi();
+      this.populateRumahDropdown();
+      this.initAutocomplete();
+      if (typeof HavalandProposals !== "undefined") {
+        HavalandProposals.renderSlider();
+      }
+    } catch (e) {
+      if (!this.isCloudConnected) {
+        console.log("Berjalan dalam mode lokal / offline.");
+      }
+    }
+  },
+
+  // Inisialisasi Tema (Light / Dark / AMOLED Mode - Default: Terang)
   initTheme() {
-    const savedTheme = localStorage.getItem("havaland_theme") || "dark";
+    const savedTheme = localStorage.getItem("havaland_theme") || "light";
     this.setTheme(savedTheme, false);
   },
 
   toggleTheme() {
-    // Siklus: dark -> amoled -> light -> dark
-    let nextTheme = "dark";
-    if (this.currentTheme === "dark") nextTheme = "amoled";
-    else if (this.currentTheme === "amoled") nextTheme = "light";
-    else nextTheme = "dark";
+    // Siklus: light -> dark -> amoled -> light
+    let nextTheme = "light";
+    if (this.currentTheme === "light") nextTheme = "dark";
+    else if (this.currentTheme === "dark") nextTheme = "amoled";
+    else nextTheme = "light";
 
     this.setTheme(nextTheme, true);
   },
 
   setTheme(theme, notify = false) {
-    if (!["light", "dark", "amoled"].includes(theme)) theme = "dark";
+    if (!["light", "dark", "amoled"].includes(theme)) theme = "light";
     this.currentTheme = theme;
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("havaland_theme", theme);
@@ -128,13 +405,15 @@ const HavalandApp = {
 
     // Update active button state di Modal Pengaturan
     document.querySelectorAll(".theme-mode-btn").forEach(btn => {
-      btn.classList.toggle("active", btn.getAttribute("data-theme-mode") === theme);
+      const isMatch = btn.getAttribute("data-theme-mode") === theme;
+      btn.classList.toggle("active", isMatch);
+      btn.setAttribute("aria-pressed", isMatch ? "true" : "false");
     });
 
     const themeLabels = {
-      light: "Mode Terang ☀️",
-      dark: "Mode Gelap (Modern) 🌙",
-      amoled: "Mode Gelap AMOLED (Pure Black) 🖤"
+      light: "Mode Terang",
+      dark: "Mode Gelap",
+      amoled: "Mode Gelap AMOLED"
     };
 
     const lbl = document.getElementById("settings-theme-label");
@@ -157,42 +436,342 @@ const HavalandApp = {
     }
   },
 
-  // Muat data lokal tambahan (jika ada transaksi/aspirasi/kegiatan/usulan baru di localStorage)
-  loadPersistedData() {
-    const fullTrx = HavalandUtils.loadStorage("custom_transaksi_full", null);
-    if (fullTrx && Array.isArray(fullTrx) && fullTrx.length > 0) {
-      HavalandData.transaksi = fullTrx;
-      this.recalculateSummary();
-    } else {
-      const customTrx = HavalandUtils.loadStorage("custom_transaksi", []);
-      if (customTrx && customTrx.length > 0) {
-        HavalandData.transaksi = [...customTrx, ...HavalandData.transaksi];
-        this.recalculateSummary();
+  // Sinkronisasi single source of truth rekening kas dari data.js ke semua panel
+  syncRekeningInfo() {
+    const rek = HavalandData?.profile?.rekeningKas;
+    if (!rek) return;
+
+    const berandaNo = document.getElementById("beranda-rek-nomor");
+    const kasBank = document.getElementById("kas-rek-bank");
+    const kasNo = document.getElementById("kas-rek-nomor");
+    const kasAn = document.getElementById("kas-rek-an");
+    const cekBank = document.getElementById("cek-rekening-bank");
+    const cekNo = document.getElementById("cek-rekening-nomor");
+    const cekAn = document.getElementById("cek-rekening-an");
+
+    if (berandaNo) berandaNo.textContent = rek.nomorRekening;
+    if (kasBank) kasBank.textContent = rek.bank;
+    if (kasNo) kasNo.textContent = rek.nomorRekening;
+    if (kasAn) kasAn.textContent = `a.n. ${rek.atasNama}`;
+    if (cekBank) cekBank.textContent = `${rek.bank}:`;
+    if (cekNo) cekNo.textContent = rek.nomorRekening;
+    if (cekAn) cekAn.textContent = `a.n. ${rek.atasNama}`;
+  },
+
+  // Helper tanggal lokal YYYY-MM-DD (mengikuti jam lokal WIB)
+  getLocalTodayISO() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  },
+
+  normalizeTransaksi(t) {
+    if (!t || typeof t !== "object") return t;
+    const rawCatatan = String(t.catatan || "");
+    const rawFoto = typeof t.buktiFoto === "string" ? t.buktiFoto.trim() : "";
+    const inferredBackdate = Boolean(t.isBackdate || /backdate/i.test(rawCatatan));
+    return {
+      ...t,
+      nominal: parseInt(t.nominal, 10) || 0,
+      bukti: t.bukti || "-",
+      buktiFoto: rawFoto,
+      hasBuktiFoto: Boolean(t.hasBuktiFoto || rawFoto),
+      isBackdate: inferredBackdate,
+      backdateNote: t.backdateNote || (inferredBackdate ? rawCatatan : "")
+    };
+  },
+
+  formatByteSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2).replace(".", ",")} MB`;
+  },
+
+  supportsWebpEncoding() {
+    if (this._webpSupported !== undefined) return this._webpSupported;
+    try {
+      const testCanvas = document.createElement("canvas");
+      testCanvas.width = 2;
+      testCanvas.height = 2;
+      this._webpSupported = testCanvas.toDataURL("image/webp").startsWith("data:image/webp");
+    } catch (_) {
+      this._webpSupported = false;
+    }
+    return this._webpSupported;
+  },
+
+  drawScaledHighQualityCanvas(img, targetW, targetH) {
+    let curW = img.naturalWidth || img.width;
+    let curH = img.naturalHeight || img.height;
+    let source = img;
+
+    // Step-down bertahap saat resolusi asli jauh lebih besar agar tulisan/angka kwitansi tetap tajam
+    while (curW * 0.5 >= targetW && curH * 0.5 >= targetH) {
+      const nextW = Math.max(targetW, Math.round(curW * 0.5));
+      const nextH = Math.max(targetH, Math.round(curH * 0.5));
+      const stepCanvas = document.createElement("canvas");
+      stepCanvas.width = nextW;
+      stepCanvas.height = nextH;
+      const stepCtx = stepCanvas.getContext("2d");
+      stepCtx.imageSmoothingEnabled = true;
+      stepCtx.imageSmoothingQuality = "high";
+      stepCtx.drawImage(source, 0, 0, nextW, nextH);
+      source = stepCanvas;
+      curW = nextW;
+      curH = nextH;
+    }
+
+    const outCanvas = document.createElement("canvas");
+    outCanvas.width = targetW;
+    outCanvas.height = targetH;
+    const ctx = outCanvas.getContext("2d");
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(source, 0, 0, targetW, targetH);
+    return outCanvas;
+  },
+
+  compressImageFile(
+    file,
+    { maxWidth = 1280, maxHeight = 1280, quality = 0.84, targetLength = 320000, maxLength = 750000, preferWebp = true } = {},
+    onSuccess
+  ) {
+    if (!file || !file.type || !file.type.startsWith("image/")) {
+      HavalandUtils.showToast("File Tidak Valid", "Harap pilih file berformat gambar (JPG, PNG, atau WebP).", "warning");
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (w > maxWidth || h > maxHeight) {
+          const ratio = Math.min(maxWidth / w, maxHeight / h);
+          w = Math.max(1, Math.round(w * ratio));
+          h = Math.max(1, Math.round(h * ratio));
+        }
+
+        const useWebp = preferWebp && this.supportsWebpEncoding();
+        const mimeType = useWebp ? "image/webp" : "image/jpeg";
+        const formatLabel = useWebp ? "WebP" : "JPEG";
+
+        let canvas = this.drawScaledHighQualityCanvas(img, w, h);
+        const qualities = [quality, Math.min(quality, 0.76), 0.68, 0.58];
+        let dataUrl = canvas.toDataURL(mimeType, qualities[0]);
+
+        for (let i = 1; i < qualities.length && dataUrl.length > targetLength; i++) {
+          const candidate = canvas.toDataURL(mimeType, qualities[i]);
+          if (candidate.length < dataUrl.length) {
+            dataUrl = candidate;
+          }
+        }
+
+        // Jika masih terlalu besar, perkecil dimensi sedikit dengan tetap menjaga keterbacaan teks
+        if (dataUrl.length > maxLength && (w > 960 || h > 960)) {
+          const scale = 960 / Math.max(w, h);
+          canvas = this.drawScaledHighQualityCanvas(img, Math.round(w * scale), Math.round(h * scale));
+          dataUrl = canvas.toDataURL(mimeType, 0.72);
+        }
+
+        const commaIdx = dataUrl.indexOf(",");
+        const compressedBytes = commaIdx >= 0 ? Math.round((dataUrl.length - commaIdx - 1) * 0.75) : dataUrl.length;
+        const originalBytes = Number(file.size) || compressedBytes;
+        const savedPercent = originalBytes > compressedBytes
+          ? Math.round(((originalBytes - compressedBytes) / originalBytes) * 100)
+          : 0;
+
+        if (typeof onSuccess === "function") {
+          onSuccess(dataUrl, {
+            width: canvas.width,
+            height: canvas.height,
+            mimeType,
+            formatLabel,
+            originalBytes,
+            compressedBytes,
+            savedPercent
+          });
+        }
+      };
+      img.onerror = () => {
+        HavalandUtils.showToast("Gagal Memuat Gambar", "File gambar tidak dapat dibaca. Silakan pilih gambar lain.", "error");
+      };
+      img.src = e.target.result;
+    };
+    reader.onerror = () => {
+      HavalandUtils.showToast("Gagal Membaca File", "Terjadi kendala saat membaca file gambar dari perangkat.", "error");
+    };
+    reader.readAsDataURL(file);
+  },
+
+  setTrxPhotoPreview(prefix, dataUrl = "", meta = null) {
+    const cleanUrl = typeof dataUrl === "string" ? dataUrl.trim() : "";
+    const hiddenInput = document.getElementById(`${prefix}-trx-bukti-foto`);
+    const fileInput = document.getElementById(`${prefix}-trx-bukti-foto-input`);
+    const previewBox = document.getElementById(`${prefix}-trx-photo-preview-box`);
+    const previewImg = document.getElementById(`${prefix}-trx-photo-preview-img`);
+    const metaEl = document.getElementById(`${prefix}-trx-photo-meta`);
+
+    if (hiddenInput) hiddenInput.value = cleanUrl;
+    if (!cleanUrl && fileInput) fileInput.value = "";
+    if (previewImg) {
+      if (cleanUrl) {
+        previewImg.src = cleanUrl;
+      } else {
+        previewImg.removeAttribute("src");
       }
     }
+    if (metaEl) {
+      if (!cleanUrl) {
+        metaEl.textContent = "";
+      } else if (meta && meta.compressedBytes) {
+        const savedText = meta.savedPercent > 0 ? ` • Hemat ${meta.savedPercent}%` : "";
+        metaEl.innerHTML = `<div><strong>Terkompresi Otomatis (${meta.formatLabel})</strong></div><div>${this.formatByteSize(meta.originalBytes)} &rarr; ${this.formatByteSize(meta.compressedBytes)} (${meta.width}x${meta.height}${savedText})</div>`;
+      } else {
+        metaEl.innerHTML = `<div><strong>Foto Kwitansi Tersimpan</strong></div><div>Klik Simpan Perubahan untuk menyimpan atau Hapus Foto.</div>`;
+      }
+    }
+    if (previewBox) previewBox.style.display = cleanUrl ? "flex" : "none";
+  },
 
-    const customKeg = HavalandUtils.loadStorage("custom_kegiatan", []);
-    if (customKeg && customKeg.length > 0) {
-      HavalandData.kegiatan = [...customKeg, ...HavalandData.kegiatan];
+  clearTrxPhoto(prefix) {
+    this.setTrxPhotoPreview(prefix, "");
+  },
+
+  handleTrxPhotoSelect(prefix, event) {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+    this.compressImageFile(
+      file,
+      { maxWidth: 1280, maxHeight: 1280, quality: 0.84, targetLength: 320000, maxLength: 750000, preferWebp: true },
+      (dataUrl, meta) => {
+        this.setTrxPhotoPreview(prefix, dataUrl, meta);
+        const detail = meta
+          ? `Ukuran dioptimalkan ${this.formatByteSize(meta.originalBytes)} -> ${this.formatByteSize(meta.compressedBytes)} (${meta.formatLabel}).`
+          : "Foto kwitansi berhasil dimuat dan dikompresi.";
+        HavalandUtils.showToast("Foto Kwitansi Siap", detail, "success");
+      }
+    );
+  },
+
+  sortTransaksiList() {
+    if (!Array.isArray(HavalandData.transaksi)) {
+      HavalandData.transaksi = [];
+      return;
+    }
+    HavalandData.transaksi.sort((a, b) => {
+      const dateCmp = String(b.tanggal || "").localeCompare(String(a.tanggal || ""));
+      if (dateCmp !== 0) return dateCmp;
+      return String(b.createdAt || b.id || "").localeCompare(String(a.createdAt || a.id || ""));
+    });
+  },
+
+  buildBackdateMeta(tanggal, explicitChecked, existingTrx = null, isEdit = false) {
+    const todayISO = this.getLocalTodayISO();
+    const isPastDate = Boolean(tanggal && tanggal < todayISO);
+    const isBackdate = Boolean(isPastDate || explicitChecked);
+    const recordedDate = (existingTrx && existingTrx.recordedDate) || todayISO;
+    const tglTrxText = HavalandUtils.formatTanggalSingkat(tanggal || todayISO);
+    const tglInputText = HavalandUtils.formatTanggalSingkat(todayISO);
+
+    let backdateNote = "";
+    if (isBackdate) {
+      backdateNote = isEdit
+        ? `Input Backdate • Diperbarui ${tglInputText} untuk transaksi tgl ${tglTrxText}`
+        : `Input Backdate • Diinput ${tglInputText} untuk transaksi tgl ${tglTrxText}`;
     }
 
-    const customUsulan = HavalandUtils.loadStorage("custom_usulan", []);
-    if (customUsulan && customUsulan.length > 0) {
-      HavalandData.usulanIde = [...customUsulan, ...HavalandData.usulanIde];
+    return { todayISO, isPastDate, isBackdate, recordedDate, backdateNote };
+  },
+
+  updateBackdatePreview(prefix, fromCheckbox = false) {
+    const dateInput = document.getElementById(`${prefix}-trx-tanggal`);
+    const checkbox = document.getElementById(`${prefix}-trx-is-backdate`);
+    const banner = document.getElementById(`${prefix}-trx-backdate-banner`);
+    if (!dateInput || !checkbox || !banner) return;
+
+    const todayISO = this.getLocalTodayISO();
+    const val = dateInput.value;
+    const isPastDate = Boolean(val && val < todayISO);
+
+    if (!fromCheckbox) {
+      checkbox.checked = isPastDate || (prefix === "edit" && Boolean(this._editingTrxWasBackdate) && !val);
+    }
+
+    if (isPastDate || checkbox.checked) {
+      const tglLabel = val ? HavalandUtils.formatTanggalSingkat(val) : "-";
+      const todayLabel = HavalandUtils.formatTanggalSingkat(todayISO);
+      banner.innerHTML = isPastDate
+        ? `<strong>Catatan Backdate Otomatis:</strong> Tanggal transaksi <strong>${tglLabel}</strong> lebih awal dari hari ini (${todayLabel}). Riwayat kas akan ditandai sebagai <strong>Input Backdate</strong>.`
+        : `<strong>Mode Backdate Dipilih:</strong> Transaksi ini akan ditandai sebagai <strong>Input Backdate</strong> pada riwayat buku kas.`;
+      banner.style.display = "block";
+    } else {
+      banner.style.display = "none";
+      banner.innerHTML = "";
+    }
+  },
+
+  ensureDatePresetCovers(tanggal) {
+    if (!tanggal) return;
+    const range = this.getDateRangeForPreset(this.currentFilterPeriode || "bulan-ini");
+    const outOfRange =
+      (range.start && tanggal < range.start) ||
+      (range.end && tanggal > range.end);
+    if (outOfRange) {
+      this.currentFilterPeriode = "semua";
+      document.querySelectorAll("#trx-date-pills .pill-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.getAttribute("data-preset") === "semua");
+      });
+      const customContainer = document.getElementById("trx-custom-date-container");
+      if (customContainer) customContainer.style.display = "none";
+    }
+  },
+
+  // Muat data lokal tambahan (jika ada transaksi/aspirasi/kegiatan/usulan baru di localStorage)
+  loadPersistedData() {
+    // Purge legacy dummy cash caches; sumber kas dikelola penuh Admin & Bendahara
+    if (HavalandUtils.loadStorage("custom_transaksi_full", null) !== null) {
+      HavalandUtils.removeStorage("custom_transaksi_full");
+    }
+    if (HavalandUtils.loadStorage("custom_transaksi", null) !== null) {
+      HavalandUtils.removeStorage("custom_transaksi");
+    }
+    const customTrxV2 = HavalandUtils.loadStorage("custom_transaksi_v2", null);
+    if (customTrxV2 && Array.isArray(customTrxV2)) {
+      HavalandData.transaksi = customTrxV2.map(t => this.normalizeTransaksi(t));
+      this.sortTransaksiList();
+    }
+    this.recalculateSummary();
+
+    // Purge legacy dummy agenda cache; biarkan agenda diisi penuh oleh Admin RT
+    if (HavalandUtils.loadStorage("custom_kegiatan", null) !== null) {
+      HavalandUtils.removeStorage("custom_kegiatan");
+    }
+    const customKegV2 = HavalandUtils.loadStorage("custom_kegiatan_v2", null);
+    if (customKegV2 && Array.isArray(customKegV2)) {
+      HavalandData.kegiatan = customKegV2;
+    }
+
+    const customUsulan = HavalandUtils.loadStorage("custom_usulan", null);
+    if (customUsulan !== null && Array.isArray(customUsulan)) {
+      HavalandData.usulanIde = customUsulan;
     }
 
     const customAspV2 = HavalandUtils.loadStorage("custom_aspirasi_v2", null);
-    if (customAspV2 && Array.isArray(customAspV2) && customAspV2.length > 0) {
+    if (customAspV2 !== null && Array.isArray(customAspV2)) {
       HavalandData.aspirasi = customAspV2;
     } else {
       const customAsp = HavalandUtils.loadStorage("custom_aspirasi", null);
-      if (customAsp && Array.isArray(customAsp) && customAsp.length > 0) {
+      if (customAsp !== null && Array.isArray(customAsp)) {
         HavalandData.aspirasi = customAsp;
       }
     }
 
     const customKontak = HavalandUtils.loadStorage("custom_kontak_v1", null);
-    if (customKontak && Array.isArray(customKontak) && customKontak.length > 0) {
+    if (customKontak !== null && Array.isArray(customKontak)) {
       HavalandData.profile.kontakDarurat = customKontak;
     }
 
@@ -207,23 +786,105 @@ const HavalandApp = {
   },
 
   recalculateSummary() {
+    const list = Array.isArray(HavalandData.transaksi) ? HavalandData.transaksi : [];
     let masukTotal = 0;
     let keluarTotal = 0;
-    HavalandData.transaksi.forEach(t => {
-      if (t.jenis === "masuk") masukTotal += t.nominal;
-      else keluarTotal += t.nominal;
+    const monthMap = {};
+    const expenseCatMap = {};
+    const shortMonths = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+    const catColors = ["#0D9488", "#10B981", "#F59E0B", "#6366F1", "#EC4899", "#1E40AF"];
+
+    list.forEach(t => {
+      const nom = parseInt(t.nominal, 10) || 0;
+      if (t.jenis === "masuk") {
+        masukTotal += nom;
+      } else {
+        keluarTotal += nom;
+        const katName = t.kategori || "Lainnya";
+        expenseCatMap[katName] = (expenseCatMap[katName] || 0) + nom;
+      }
+
+      const ym = String(t.tanggal || "").slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) {
+        if (!monthMap[ym]) monthMap[ym] = { ym, masuk: 0, keluar: 0 };
+        if (t.jenis === "masuk") monthMap[ym].masuk += nom;
+        else monthMap[ym].keluar += nom;
+      }
     });
+
+    const sortedMonths = Object.values(monthMap)
+      .sort((a, b) => a.ym.localeCompare(b.ym))
+      .slice(-6)
+      .map(m => {
+        const [yr, mo] = m.ym.split("-");
+        const mLabel = shortMonths[Math.max(0, Math.min(11, parseInt(mo, 10) - 1))];
+        return {
+          bulan: `${mLabel} ${yr}`,
+          masuk: m.masuk,
+          keluar: m.keluar
+        };
+      });
+
+    const expenseEntries = Object.entries(expenseCatMap)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([kategori, nominal], idx) => ({
+        kategori,
+        nominal,
+        persen: keluarTotal > 0 ? Math.round((nominal / keluarTotal) * 100) : 0,
+        warna: catColors[idx % catColors.length]
+      }));
+
     HavalandData.kasSummary.pemasukanBulanIni = masukTotal;
     HavalandData.kasSummary.pengeluaranBulanIni = keluarTotal;
-    HavalandData.kasSummary.saldoSaatIni = 43900000 + (masukTotal - keluarTotal);
+    HavalandData.kasSummary.saldoSaatIni = masukTotal - keluarTotal;
+    HavalandData.kasSummary.chartMonthly = sortedMonths;
+    HavalandData.kasSummary.kategoriPengeluaranPersen = expenseEntries;
   },
 
-  // Router Navigasi Tab
+  // Switcher Sub-Tab di Halaman Keuangan
+  switchFinanceTab(subTab = "ringkasan") {
+    if (!["ringkasan", "buku-kas"].includes(subTab)) subTab = "ringkasan";
+    this.activeFinanceSubTab = subTab;
+
+    const btnRingkasan = document.getElementById("subtab-btn-ringkasan");
+    const btnBukuKas = document.getElementById("subtab-btn-buku-kas");
+    const panelRingkasan = document.getElementById("finance-panel-ringkasan");
+    const panelBukuKas = document.getElementById("finance-panel-buku-kas");
+
+    if (btnRingkasan) {
+      btnRingkasan.classList.toggle("active", subTab === "ringkasan");
+      btnRingkasan.setAttribute("aria-selected", subTab === "ringkasan" ? "true" : "false");
+    }
+    if (btnBukuKas) {
+      btnBukuKas.classList.toggle("active", subTab === "buku-kas");
+      btnBukuKas.setAttribute("aria-selected", subTab === "buku-kas" ? "true" : "false");
+    }
+    if (panelRingkasan) panelRingkasan.classList.toggle("active", subTab === "ringkasan");
+    if (panelBukuKas) panelBukuKas.classList.toggle("active", subTab === "buku-kas");
+
+    if (subTab === "buku-kas") {
+      this.filterTransaksi();
+    }
+  },
+
+  // Router Navigasi Tab (5 Tab Utama + backward-compatible #kas & #rincian)
   navigate(tabName, updateHash = true) {
-    if (!["beranda", "kas", "rincian", "kegiatan", "warga", "kontak"].includes(tabName)) return;
+    if (!["beranda", "keuangan", "kas", "rincian", "kegiatan", "warga", "kontak"].includes(tabName)) return;
+
+    const hashTarget = tabName;
+    if (tabName === "kas") {
+      tabName = "keuangan";
+      this.switchFinanceTab("ringkasan");
+    } else if (tabName === "rincian") {
+      tabName = "keuangan";
+      this.switchFinanceTab("buku-kas");
+    } else if (tabName === "keuangan") {
+      this.switchFinanceTab(this.activeFinanceSubTab || "ringkasan");
+    }
 
     this.activeTab = tabName;
-    if (updateHash) window.location.hash = tabName;
+    if (updateHash) window.location.hash = hashTarget;
 
     // Sembunyikan semua tab & tampilkan yang aktif
     document.querySelectorAll(".tab-view").forEach(view => {
@@ -244,8 +905,9 @@ const HavalandApp = {
       else btn.classList.remove("active");
     });
 
-    // Scroll ke atas halaman secara halus
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    const reduceMotion = document.body.classList.contains("lite-mode") ||
+      (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
   },
 
   // Render KPI Card Ringkasan
@@ -260,24 +922,40 @@ const HavalandApp = {
     if (elSaldo) elSaldo.textContent = HavalandUtils.formatRupiah(s.saldoSaatIni);
     if (elMasuk) elMasuk.textContent = HavalandUtils.formatRupiah(s.pemasukanBulanIni);
     if (elKeluar) elKeluar.textContent = HavalandUtils.formatRupiah(s.pengeluaranBulanIni);
-    
+
     const pct = ((s.wargaSudahBayar / s.totalKK) * 100).toFixed(1);
     if (elPartisipasi) elPartisipasi.textContent = `${pct}%`;
-    if (elKKCount) elKKCount.textContent = `${s.wargaSudahBayar} dari ${s.totalKK} KK`;
+    if (elKKCount) elKKCount.textContent = `${s.wargaSudahBayar} dari ${s.totalKK} KK lunas`;
+    const elPartisipasiBar = document.getElementById("kpi-partisipasi-bar");
+    if (elPartisipasiBar) elPartisipasiBar.style.width = `${Math.min(100, Math.max(0, Number(pct)))}%`;
   },
 
   // Render Grafik Batang Mini Arus Kas (CSS Bars)
   renderMiniChart() {
     const container = document.getElementById("chart-bars-container");
+    const subtitleEl = document.getElementById("chart-trend-subtitle");
     if (!container) return;
 
-    const months = HavalandData.kasSummary.chartMonthly;
+    const months = Array.isArray(HavalandData.kasSummary.chartMonthly) ? HavalandData.kasSummary.chartMonthly : [];
+    if (months.length === 0) {
+      if (subtitleEl) subtitleEl.textContent = "Menunggu pencatatan transaksi kas oleh Admin RT atau Bendahara";
+      container.innerHTML = `<div style="width: 100%; text-align: center; padding: 2rem 1rem; color: var(--text-muted); font-size: 0.84rem;">Belum ada transaksi kas tercatat. Grafik tren bulanan akan terbentuk otomatis setelah Admin atau Bendahara mencatat transaksi.</div>`;
+      return;
+    }
+
+    if (subtitleEl) {
+      subtitleEl.textContent = months.length === 1
+        ? `Rekap pemasukan dan pengeluaran (${months[0].bulan})`
+        : `Perbandingan pemasukan dan pengeluaran (${months[0].bulan} - ${months[months.length - 1].bulan})`;
+    }
+
     // Cari nilai tertinggi untuk skala persentase tinggi batang (maks 100%)
     let maxVal = 0;
     months.forEach(m => {
       if (m.masuk > maxVal) maxVal = m.masuk;
       if (m.keluar > maxVal) maxVal = m.keluar;
     });
+    if (maxVal <= 0) maxVal = 1;
 
     let html = "";
     months.forEach(m => {
@@ -302,13 +980,19 @@ const HavalandApp = {
     const container = document.getElementById("expense-allocation-container");
     if (!container) return;
 
-    const list = HavalandData.kasSummary.kategoriPengeluaranPersen;
+    const list = Array.isArray(HavalandData.kasSummary.kategoriPengeluaranPersen) ? HavalandData.kasSummary.kategoriPengeluaranPersen : [];
+    if (list.length === 0) {
+      container.innerHTML = `<div class="beranda-agenda-empty">Belum ada catatan pengeluaran kas.</div>`;
+      return;
+    }
+
+    const ea = HavalandUtils.escapeHtml.bind(HavalandUtils);
     let html = "";
     list.forEach(item => {
       html += `
         <div class="alloc-item">
           <div class="alloc-header">
-            <span style="color: var(--text-primary);">${item.kategori}</span>
+            <span style="color: var(--text-primary);">${ea(item.kategori)}</span>
             <span><strong>${item.persen}%</strong> (${HavalandUtils.formatRupiah(item.nominal)})</span>
           </div>
           <div class="alloc-bar-track">
@@ -321,74 +1005,152 @@ const HavalandApp = {
     container.innerHTML = html;
   },
 
-  // Render Beranda Previews (Agenda Terdekat & 3 Transaksi Terbaru)
-  renderBerandaHighlights() {
-    // 2 Agenda terdekat
-    const agendaContainer = document.getElementById("beranda-agenda-preview");
-    if (agendaContainer) {
-      const topKegiatan = HavalandData.kegiatan.slice(0, 2);
-      let html = "";
-      topKegiatan.forEach(k => {
-        html += `
-          <div class="activity-card" style="padding: 1rem;">
-            <div class="activity-main">
-              <div class="activity-date-badge">
-                <div class="activity-date-day">${k.kategori === 'Keamanan' ? 'SETIAP' : 'MINGGU'}</div>
-                <div class="activity-date-month">${k.kategori === 'Keamanan' ? 'MALAM' : 'PAGI'}</div>
-              </div>
-              <div class="activity-details">
-                <div style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 2px;">
-                  <span class="badge badge-info">${k.kategori}</span>
-                  <span style="font-size: 0.75rem; color: var(--primary); font-weight: 700;">${k.waktuNext}</span>
-                </div>
-                <h3>${k.judul}</h3>
-                <p>${k.deskripsi}</p>
-                <div class="activity-meta-tags">
-                  <span>📍 ${k.lokasi}</span>
-                  <span>👤 ${k.koordinator}</span>
-                </div>
-              </div>
-            </div>
-            <div class="activity-actions">
-              <button class="btn btn-secondary btn-sm" onclick="HavalandApp.shareKegiatanWA('${k.id}')">
-                <svg class="w-4 h-4 mr-1 text-emerald-600" fill="currentColor" viewBox="0 0 24 24"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.669-.699c.969.54 1.764.819 2.791.819h.005c3.18 0 5.767-2.586 5.768-5.766 0-3.18-2.587-5.765-5.773-5.765zm3.364 8.163c-.144.405-.837.774-1.17.824-.312.045-.634.055-1.921-.479-1.503-.623-2.47-2.148-2.545-2.247-.075-.1-1.01-1.344-1.01-2.564 0-1.22.639-1.82.866-2.066.227-.247.498-.309.664-.309.166 0 .332.002.477.01.155.008.363-.058.567.433.21.505.719 1.752.782 1.88.063.128.105.279.021.446-.084.167-.126.27-.25.417-.125.148-.263.33-.375.443-.125.125-.255.261-.11.51.145.249.645 1.066 1.385 1.725.952.848 1.755 1.111 2.004 1.236.249.125.395.104.541-.063.146-.167.625-.729.791-.979.166-.25.332-.208.562-.125.229.083 1.458.687 1.708.812.25.125.417.188.479.292.062.104.062.604-.082 1.009z"/></svg>
-                Bagikan ke WA
+  // Render Sorotan Agenda Guyupan secara dinamis (Beranda & Tab Agenda)
+  renderGuyupanHighlight() {
+    const agendaList = Array.isArray(HavalandData.kegiatan) ? HavalandData.kegiatan : [];
+    const featured = agendaList.find(k => (k.kategori || "").toLowerCase() === "guyupan") || agendaList[0] || null;
+    const isAdmin = typeof HavalandAuth !== "undefined" && HavalandAuth.isAdmin();
+    const er = HavalandUtils.escapeHtml.bind(HavalandUtils);
+
+    const badgeBeranda = document.getElementById("beranda-guyupan-badge");
+    const boxBeranda = document.getElementById("beranda-guyupan-isi");
+
+    const badgeAgenda = document.getElementById("agenda-highlight-badge");
+    const countdownAgenda = document.getElementById("agenda-highlight-countdown");
+    const titleAgenda = document.getElementById("agenda-highlight-title");
+    const descAgenda = document.getElementById("agenda-highlight-desc");
+
+    if (!featured) {
+      if (badgeBeranda) badgeBeranda.textContent = "Menunggu Admin";
+      if (boxBeranda) {
+        boxBeranda.innerHTML = `
+          <div class="guyupan-today-title">Belum Ada Agenda Guyupan</div>
+          <div class="guyupan-today-sub">Jadwal kebersamaan dan kegiatan warga belum ditambahkan.</div>
+          <div class="guyupan-today-meta">Pengisian dan pembaruan agenda dilakukan oleh Admin RT.</div>
+          ${isAdmin ? `
+            <div class="guyupan-panel-actions">
+              <button type="button" class="btn btn-primary btn-sm" onclick="HavalandApp.openTambahKegiatanModal()">
+                Tambah Agenda
               </button>
             </div>
+          ` : ""}
+        `;
+      }
+
+      if (badgeAgenda) badgeAgenda.textContent = "Agenda Guyupan";
+      if (countdownAgenda) countdownAgenda.textContent = "Belum Terjadwal";
+      if (titleAgenda) titleAgenda.textContent = "Belum Ada Agenda Guyupan";
+      if (descAgenda) descAgenda.textContent = "Belum ada jadwal guyupan atau kegiatan warga. Pengisian agenda dilakukan oleh Admin RT.";
+      return;
+    }
+
+    if (badgeBeranda) badgeBeranda.textContent = featured.kategori || "Guyupan";
+    if (boxBeranda) {
+      boxBeranda.innerHTML = `
+        <div class="guyupan-today-title">${er(featured.judul)}</div>
+        <div class="guyupan-today-sub">${er(featured.waktuNext || featured.frekuensi || "Jadwal Terbuka")}</div>
+        <div class="guyupan-today-meta">${er(featured.lokasi || "Lingkungan Havaland")} • Koor: ${er(featured.koordinator || "Admin RT")}</div>
+      `;
+    }
+
+    if (badgeAgenda) badgeAgenda.textContent = featured.kategori === "Guyupan" ? "Agenda Guyupan" : (featured.kategori || "Agenda Warga");
+    if (countdownAgenda) countdownAgenda.textContent = featured.waktuNext || featured.frekuensi || "Terjadwal";
+    if (titleAgenda) titleAgenda.textContent = featured.judul;
+    if (descAgenda) descAgenda.textContent = featured.deskripsi || `Bertempat di ${featured.lokasi || "Lingkungan Havaland"}.`;
+  },
+
+  // Render Beranda Previews (Agenda Terdekat & 3 Transaksi Terbaru)
+  renderBerandaHighlights() {
+    this.renderGuyupanHighlight();
+
+    // 2 Agenda terdekat (kompak untuk kolom Agenda & Kontak Cepat Model 4B)
+    const agendaContainer = document.getElementById("beranda-agenda-preview");
+    if (agendaContainer) {
+      const topKegiatan = (HavalandData.kegiatan || []).slice(0, 2);
+      if (topKegiatan.length === 0) {
+        agendaContainer.innerHTML = `
+          <div class="beranda-agenda-empty">
+            Belum ada agenda terjadwal. Menunggu pengisian agenda dari Admin RT.
           </div>
         `;
-      });
-      agendaContainer.innerHTML = html;
+      } else {
+        const ea = HavalandUtils.escapeHtml.bind(HavalandUtils);
+        let html = "";
+        topKegiatan.forEach(k => {
+          const shortTag = (k.kategori || "AGENDA").slice(0, 7).toUpperCase();
+          const tipeTag = k.tipe === "Rutin" ? "RUTIN" : "AGENDA";
+          html += `
+            <div style="display: flex; align-items: flex-start; gap: 0.65rem; padding: 0.55rem 0.7rem; background: var(--bg-subtle); border: 1px solid var(--surface-border-subtle); border-radius: var(--radius-md);">
+              <div style="min-width: 54px; padding: 0.3rem 0.35rem; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--surface-border); text-align: center; flex-shrink: 0;">
+                <div style="font-size: 0.58rem; font-weight: 800; color: var(--primary); text-transform: uppercase;">${ea(tipeTag)}</div>
+                <div style="font-size: 0.64rem; font-weight: 700; color: var(--text-primary);">${ea(shortTag)}</div>
+              </div>
+              <div style="min-width: 0; flex: 1;">
+                <div style="font-size: 0.84rem; font-weight: 700; color: var(--text-primary); line-height: 1.25;">${ea(k.judul)}</div>
+                <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">${ea(k.waktuNext || "-")} • ${ea(k.lokasi || "-")}</div>
+              </div>
+            </div>
+          `;
+        });
+        agendaContainer.innerHTML = html;
+      }
+    }
+
+    // Sinkronisasi kontak Pos Satpam di Beranda
+    const satpam = (HavalandData?.profile?.kontakDarurat || []).find(c =>
+      (c.nama || "").toLowerCase().includes("satpam") || (c.role || "").toLowerCase().includes("keamanan")
+    ) || HavalandData?.profile?.kontakDarurat?.[0];
+    if (satpam) {
+      const sNama = document.getElementById("beranda-satpam-nama");
+      const sNomor = document.getElementById("beranda-satpam-nomor");
+      const sWa = document.getElementById("beranda-satpam-wa");
+      const sTel = document.getElementById("beranda-satpam-tel");
+      if (sNama) sNama.textContent = satpam.nama;
+      if (sNomor) sNomor.textContent = satpam.nomor;
+      if (sWa && satpam.wa) sWa.href = `https://wa.me/${satpam.wa}?text=${encodeURIComponent("Halo " + satpam.nama + ", saya warga Havaland")}`;
+      if (sTel && satpam.nomor) sTel.href = `tel:${satpam.nomor.replace(/[^0-9]/g, "")}`;
     }
 
     // 3 Transaksi Terbaru
     const trxContainer = document.getElementById("beranda-trx-preview");
     if (trxContainer) {
-      const topTrx = HavalandData.transaksi.slice(0, 3);
+      const topTrx = (HavalandData.transaksi || []).slice(0, 3);
+      if (topTrx.length === 0) {
+        trxContainer.innerHTML = `
+          <div class="beranda-agenda-empty">
+            Belum ada transaksi kas tercatat. Pencatatan kas dilakukan oleh Admin RT atau Bendahara RT.
+          </div>
+        `;
+        return;
+      }
+
+      const et = HavalandUtils.escapeHtml.bind(HavalandUtils);
       let html = "";
       topTrx.forEach(t => {
         const isMasuk = t.jenis === "masuk";
+        const hasPhoto = Boolean(t.hasBuktiFoto || (t.buktiFoto && String(t.buktiFoto).trim()));
         html += `
-          <div class="trx-mobile-card" onclick="HavalandApp.openKwitansi('${t.id}')">
+          <button type="button" class="trx-mobile-card" style="width: 100%; text-align: left;" onclick="HavalandApp.openKwitansi('${et(t.id)}')" title="${hasPhoto ? 'Lihat Foto Kwitansi' : 'Belum Ada Kwitansi'}">
             <div class="trx-left">
               <div class="trx-icon-circle ${isMasuk ? 'icon-emerald' : 'icon-rose'}">
-                ${isMasuk ? 
-                  `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 11l5-5m0 0l5 5m-5-5v12"/></svg>` : 
-                  `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 13l-5 5m0 0l-5-5m5 5V6"/></svg>`
-                }
+                ${isMasuk ?
+            `<svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 11l5-5m0 0l5 5m-5-5v12"/></svg>` :
+            `<svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 13l-5 5m0 0l-5-5m5 5V6"/></svg>`
+          }
               </div>
               <div class="trx-info">
-                <h4>${t.uraian}</h4>
-                <p>${HavalandUtils.formatTanggalSingkat(t.tanggal)} • ${t.kategori}</p>
+                <h4>${et(t.uraian)}</h4>
+                <p>${HavalandUtils.formatTanggalSingkat(t.tanggal)} • ${et(t.kategori)}</p>
+                ${t.isBackdate ? `<div style="margin-top: 3px;"><span class="badge badge-warning badge-backdate">Input Backdate</span></div>` : ""}
               </div>
             </div>
             <div class="trx-right">
-              <div class="trx-amount ${isMasuk ? 'masuk' : 'keluar'}">
+              <div class="trx-amount tabular-nums ${isMasuk ? 'masuk' : 'keluar'}">
                 ${isMasuk ? '+' : '-'} ${HavalandUtils.formatRupiah(t.nominal)}
               </div>
-              <span class="badge ${isMasuk ? 'badge-success' : 'badge-danger'}">Kwitansi →</span>
+              <span class="badge ${hasPhoto ? 'badge-success' : 'badge-secondary'}">${hasPhoto ? 'Foto Kwitansi' : 'Kwitansi'}</span>
             </div>
-          </div>
+          </button>
         `;
       });
       trxContainer.innerHTML = html;
@@ -449,11 +1211,11 @@ const HavalandApp = {
       const end = document.getElementById("trx-date-end")?.value || this.filterCustomEndDate || "";
       let label = "Rentang Tertentu";
       if (start && end) {
-        label = `${HavalandUtils.formatTanggalSingkat(start)} s/d ${HavalandUtils.formatTanggalSingkat(end)}`;
+        label = `${HavalandUtils.formatISODateShort(start)} s/d ${HavalandUtils.formatISODateShort(end)}`;
       } else if (start) {
-        label = `Sejak ${HavalandUtils.formatTanggalSingkat(start)}`;
+        label = `Sejak ${HavalandUtils.formatISODateShort(start)}`;
       } else if (end) {
-        label = `Hingga ${HavalandUtils.formatTanggalSingkat(end)}`;
+        label = `Hingga ${HavalandUtils.formatISODateShort(end)}`;
       }
       return { start, end, label };
     }
@@ -528,23 +1290,21 @@ const HavalandApp = {
     this.setDatePreset("kustom");
   },
 
-  renderTransaksi() {
-    this.filterTransaksi();
-  },
-
-  filterTransaksi() {
-    const q = (document.getElementById("trx-search")?.value || "").toLowerCase().trim();
-    const filterJenis = document.getElementById("trx-filter-jenis")?.value || "keluar";
+  getFilteredTransaksiState() {
+    const qRaw = (document.getElementById("trx-search")?.value || "").trim();
+    const q = qRaw.toLowerCase();
+    const filterJenis = document.getElementById("trx-filter-jenis")?.value || "semua";
     const filterKategori = document.getElementById("trx-filter-kategori")?.value || "semua";
-    const dateRange = this.getDateRangeForPreset(this.currentFilterPeriode || "bulan-ini");
+    const preset = this.currentFilterPeriode || "semua";
+    const dateRange = this.getDateRangeForPreset(preset);
 
-    const filtered = HavalandData.transaksi.filter(t => {
+    const list = (HavalandData.transaksi || []).filter(t => {
       // Keyword search
-      const matchSearch = !q || 
-        t.uraian.toLowerCase().includes(q) || 
-        t.kategori.toLowerCase().includes(q) || 
-        t.id.toLowerCase().includes(q) || 
-        (t.bukti && t.bukti.toLowerCase().includes(q)) || 
+      const matchSearch = !q ||
+        t.uraian.toLowerCase().includes(q) ||
+        t.kategori.toLowerCase().includes(q) ||
+        t.id.toLowerCase().includes(q) ||
+        (t.bukti && t.bukti.toLowerCase().includes(q)) ||
         (t.pj && t.pj.toLowerCase().includes(q));
 
       // Filter Jenis
@@ -565,6 +1325,78 @@ const HavalandApp = {
 
       return matchSearch && matchJenis && matchKategori && matchTanggal;
     });
+
+    return { list, preset, dateRange, filterJenis, filterKategori, searchQuery: qRaw };
+  },
+
+  getActiveLaporanTransaksi() {
+    return this.getFilteredTransaksiState().list;
+  },
+
+  async copyLaporanKasWA(triggerBtn = null) {
+    const state = this.getFilteredTransaksiState();
+    if (!state.list || state.list.length === 0) {
+      HavalandUtils.showToast(
+        "Tidak Ada Transaksi",
+        `Belum ada transaksi pada periode "${state.dateRange.label}" untuk disalin ke WhatsApp.`,
+        "warning"
+      );
+      return;
+    }
+
+    const portalBase = (typeof window !== "undefined" && window.location && window.location.origin && !window.location.origin.startsWith("file"))
+      ? window.location.origin
+      : "https://warga-havaland.vercel.app";
+
+    const reportText = HavalandUtils.formatKasWhatsAppReport(state.list, {
+      preset: state.preset,
+      periodLabel: state.dateRange.label,
+      startDate: state.dateRange.start,
+      endDate: state.dateRange.end,
+      filterJenis: state.filterJenis,
+      filterKategori: state.filterKategori,
+      searchQuery: state.searchQuery,
+      saldoSaatIni: Number(HavalandData.kasSummary?.saldoSaatIni) || 0,
+      portalUrl: `${portalBase}/#rincian`
+    });
+
+    const copied = await HavalandUtils.copyTextToClipboard(reportText);
+    if (!copied) {
+      HavalandUtils.showToast(
+        "Gagal Menyalin",
+        "Browser memblokir akses clipboard otomatis. Silakan beri izin salin atau coba browser lain.",
+        "error"
+      );
+      return;
+    }
+
+    if (triggerBtn) {
+      const labelEl = triggerBtn.querySelector(".copy-wa-label");
+      if (labelEl) {
+        if (!triggerBtn.dataset.origLabel) {
+          triggerBtn.dataset.origLabel = labelEl.textContent;
+        }
+        labelEl.textContent = "Tersalin!";
+        clearTimeout(triggerBtn._copyTimer);
+        triggerBtn._copyTimer = setTimeout(() => {
+          labelEl.textContent = triggerBtn.dataset.origLabel || "Copy Laporan WA";
+        }, 2000);
+      }
+    }
+
+    HavalandUtils.showToast(
+      "Laporan WA Disalin",
+      `Laporan periode ${state.dateRange.label} (${state.list.length} transaksi) siap di-paste ke grup WhatsApp.`,
+      "success"
+    );
+  },
+
+  renderTransaksi() {
+    this.filterTransaksi();
+  },
+
+  filterTransaksi() {
+    const { list: filtered, filterJenis, dateRange } = this.getFilteredTransaksiState();
 
     this.filteredTransaksi = filtered;
 
@@ -599,52 +1431,64 @@ const HavalandApp = {
       }
     }
 
+    const canEditKas = typeof HavalandAuth !== "undefined" && HavalandAuth.isFinanceManager();
+    const hasAnyTrx = Array.isArray(HavalandData.transaksi) && HavalandData.transaksi.length > 0;
+
     // Render ke Desktop Table Body
     const tbody = document.getElementById("trx-table-body");
     if (tbody) {
       if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 2rem; color: var(--text-muted);">Tidak ditemukan transaksi yang cocok dengan kriteria pencarian.</td></tr>`;
+        tbody.innerHTML = !hasAnyTrx
+          ? `<tr><td colspan="6" style="text-align: center; padding: 2.25rem 1rem; color: var(--text-muted);">
+              <div style="font-weight: 700; color: var(--text-primary); margin-bottom: 0.25rem;">Belum Ada Transaksi Kas Tercatat</div>
+              <div style="font-size: 0.82rem; margin-bottom: 0.75rem;">Pembukuan kas RT 04 diisi dan diperbarui secara resmi oleh Admin RT atau Bendahara RT.</div>
+              ${canEditKas ? `<button type="button" class="btn btn-primary btn-sm" onclick="HavalandApp.openTambahTransaksiModal()">Catat Transaksi Pertama</button>` : ""}
+            </td></tr>`
+          : `<tr><td colspan="6" style="text-align: center; padding: 2rem; color: var(--text-muted);">Tidak ditemukan transaksi yang cocok dengan kriteria pencarian.</td></tr>`;
       } else {
         let tHtml = "";
         const e = HavalandUtils.escapeHtml.bind(HavalandUtils);
         filtered.forEach(t => {
           const isMasuk = t.jenis === "masuk";
+          const hasPhoto = Boolean(t.hasBuktiFoto || (t.buktiFoto && String(t.buktiFoto).trim()));
+          const showExtraNote = t.catatan && !t.catatan.startsWith("Dicatat oleh ") && !t.catatan.startsWith("Input Backdate") && t.catatan !== t.backdateNote;
           tHtml += `
             <tr>
               <td style="white-space: nowrap; font-size: 0.82rem; color: var(--text-muted);">${HavalandUtils.formatTanggalSingkat(t.tanggal)}</td>
               <td>
-                <span class="badge ${isMasuk ? 'badge-success' : 'badge-danger'}">${e(t.id)}</span>
+                <code class="tabular-nums" style="font-size: 0.78rem; font-weight: 700; color: ${isMasuk ? 'var(--accent)' : 'var(--danger)'};">${e(t.id)}</code>
                 <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">Ref: ${e(t.bukti || '-')}</div>
               </td>
               <td>
                 <div style="font-weight: 700; color: var(--text-primary);">${e(t.uraian)}</div>
                 <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; margin-top: 3px;">
                   <span style="font-size: 0.75rem; color: var(--primary-light); font-weight: 600;">${e(t.kategori)}</span>
-                  <span class="audit-badge" title="Pencatat Transaksi">👤 ${e(t.createdBy || t.pj)}</span>
+                  <span class="audit-badge" title="Pencatat Transaksi">Pencatat: ${e(t.createdBy || t.pj)}</span>
+                  ${t.isBackdate ? `<span class="badge badge-warning badge-backdate">Input Backdate</span>` : ""}
                 </div>
+                ${t.isBackdate ? `<div class="trx-backdate-note">${e(t.backdateNote || "Data diinput dengan tanggal mundur (backdate)")}</div>` : ""}
+                ${showExtraNote ? `<div class="trx-audit-note-sub">Catatan: ${e(t.catatan)}</div>` : ""}
               </td>
               <td>
                 <div style="font-size: 0.82rem;">${e(t.metode)}</div>
                 <div style="font-size: 0.72rem; color: var(--text-muted);">PJ: ${e(t.pj)}</div>
               </td>
               <td style="text-align: right; white-space: nowrap;">
-                <span style="font-family: var(--font-heading); font-size: 1rem; font-weight: 800; color: ${isMasuk ? 'var(--accent)' : 'var(--danger)'};">
+                <span class="tabular-nums" style="font-family: var(--font-heading); font-size: 1rem; font-weight: 800; color: ${isMasuk ? 'var(--accent)' : 'var(--danger)'};">
                   ${isMasuk ? '+' : '-'} ${HavalandUtils.formatRupiah(t.nominal)}
                 </span>
               </td>
               <td style="text-align: center; white-space: nowrap;">
                 <div style="display: inline-flex; gap: 4px; align-items: center;">
-                  <button class="btn btn-secondary btn-sm" onclick="HavalandApp.openKwitansi('${e(t.id)}')" title="Buka Struk Kwitansi Digital">
-                    <svg class="w-4 h-4 mr-1 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-                    Kwitansi
+                  <button class="btn btn-secondary btn-sm" onclick="HavalandApp.openKwitansi('${e(t.id)}')" title="${hasPhoto ? 'Lihat Foto Kwitansi' : 'Belum Ada Kwitansi'}">
+                    <svg class="w-4 h-4 mr-1 ${hasPhoto ? 'text-emerald-600' : ''}" style="${hasPhoto ? '' : 'color: var(--text-muted);'}" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                    ${hasPhoto ? 'Foto Kwitansi' : 'Kwitansi'}
                   </button>
-                  ${(typeof HavalandAuth !== 'undefined' && (HavalandAuth.isAdmin() || HavalandAuth.isBendahara())) ? `
+                  ${canEditKas ? `
                   <button class="btn btn-secondary btn-sm" style="padding: 4px 6px;" onclick="HavalandApp.openEditTransaksiModal('${e(t.id)}', event)" title="Edit Transaksi">
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
                   </button>
-                  ` : ''}
-                  ${(typeof HavalandAuth !== 'undefined' && HavalandAuth.isLoggedIn()) ? `
-                  <button class="btn btn-sm" style="color: var(--danger); padding: 4px 6px; border: 1px solid rgba(239, 68, 68, 0.25); background: transparent;" onclick="HavalandApp.hapusTransaksi('${e(t.id)}', event)" title="Hapus Transaksi (Pengguna Login)">
+                  <button class="btn btn-sm" style="color: var(--danger); padding: 4px 6px; border: 1px solid rgba(239, 68, 68, 0.25); background: transparent;" onclick="HavalandApp.hapusTransaksi('${e(t.id)}', event)" title="Hapus Transaksi (Admin / Bendahara)">
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                   </button>
                   ` : ''}
@@ -661,41 +1505,52 @@ const HavalandApp = {
     const mobileStream = document.getElementById("trx-mobile-stream");
     if (mobileStream) {
       if (filtered.length === 0) {
-        mobileStream.innerHTML = `<div class="card" style="text-align: center; padding: 2rem; color: var(--text-muted);">Tidak ditemukan transaksi.</div>`;
+        mobileStream.innerHTML = !hasAnyTrx
+          ? `<div class="card" style="text-align: center; padding: 2rem 1rem; color: var(--text-muted);">
+              <div style="font-weight: 700; color: var(--text-primary); margin-bottom: 0.25rem;">Belum Ada Transaksi Kas</div>
+              <div style="font-size: 0.82rem; margin-bottom: 0.75rem;">Pembukuan kas hanya diisi dan diperbarui oleh Admin RT atau Bendahara RT.</div>
+              ${canEditKas ? `<button type="button" class="btn btn-primary btn-sm" onclick="HavalandApp.openTambahTransaksiModal()">Catat Transaksi Pertama</button>` : ""}
+            </div>`
+          : `<div class="card" style="text-align: center; padding: 2rem; color: var(--text-muted);">Tidak ditemukan transaksi.</div>`;
       } else {
         let mHtml = "";
         const e2 = HavalandUtils.escapeHtml.bind(HavalandUtils);
         filtered.forEach(t => {
           const isMasuk = t.jenis === "masuk";
+          const hasPhoto = Boolean(t.hasBuktiFoto || (t.buktiFoto && String(t.buktiFoto).trim()));
+          const showExtraNoteM = t.catatan && !t.catatan.startsWith("Dicatat oleh ") && !t.catatan.startsWith("Input Backdate") && t.catatan !== t.backdateNote;
           mHtml += `
-            <div class="trx-mobile-card" onclick="HavalandApp.openKwitansi('${e2(t.id)}')">
+            <div class="trx-mobile-card" role="button" tabindex="0" onclick="HavalandApp.openKwitansi('${e2(t.id)}')" onkeydown="if((event.key==='Enter'||event.key===' ')&&!event.target.closest('button')){event.preventDefault();HavalandApp.openKwitansi('${e2(t.id)}');}" title="${hasPhoto ? 'Lihat Foto Kwitansi' : 'Belum Ada Kwitansi'}">
               <div class="trx-left">
                 <div class="trx-icon-circle ${isMasuk ? 'icon-emerald' : 'icon-rose'}">
-                  ${isMasuk ? 
-                    `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 11l5-5m0 0l5 5m-5-5v12"/></svg>` : 
-                    `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 13l-5 5m0 0l-5-5m5 5V6"/></svg>`
-                  }
+                  ${isMasuk ?
+              `<svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 11l5-5m0 0l5 5m-5-5v12"/></svg>` :
+              `<svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 13l-5 5m0 0l-5-5m5 5V6"/></svg>`
+            }
                 </div>
                 <div class="trx-info">
                   <h4>${e2(t.uraian)}</h4>
                   <p>${HavalandUtils.formatTanggalSingkat(t.tanggal)} • ${e2(t.kategori)}</p>
-                  <div style="margin-top: 3px;"><span class="audit-badge">👤 ${e2(t.createdBy || t.pj)}</span></div>
+                  <div style="margin-top: 3px; display: flex; gap: 4px; flex-wrap: wrap; align-items: center;">
+                    <span class="audit-badge">Pencatat: ${e2(t.createdBy || t.pj)}</span>
+                    ${t.isBackdate ? `<span class="badge badge-warning badge-backdate">Input Backdate</span>` : ""}
+                  </div>
+                  ${t.isBackdate ? `<div class="trx-backdate-note">${e2(t.backdateNote || "Data diinput dengan tanggal mundur (backdate)")}</div>` : ""}
+                  ${showExtraNoteM ? `<div class="trx-audit-note-sub">Catatan: ${e2(t.catatan)}</div>` : ""}
                 </div>
               </div>
               <div class="trx-right">
-                <div class="trx-amount ${isMasuk ? 'masuk' : 'keluar'}">
+                <div class="trx-amount tabular-nums ${isMasuk ? 'masuk' : 'keluar'}">
                   ${isMasuk ? '+' : '-'} ${HavalandUtils.formatRupiah(t.nominal)}
                 </div>
                 <div style="display: flex; gap: 4px; align-items: center; justify-content: flex-end; margin-top: 4px;">
-                  <span class="badge ${isMasuk ? 'badge-success' : 'badge-danger'}">Kwitansi →</span>
-                  ${(typeof HavalandAuth !== 'undefined' && (HavalandAuth.isAdmin() || HavalandAuth.isBendahara())) ? `
-                  <button class="btn btn-secondary btn-sm" style="padding: 2px 6px;" onclick="HavalandApp.openEditTransaksiModal('${e2(t.id)}', event)" title="Edit Transaksi">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                  <span class="badge ${hasPhoto ? 'badge-success' : 'badge-secondary'}">${hasPhoto ? 'Foto Kwitansi' : 'Kwitansi'}</span>
+                  ${canEditKas ? `
+                  <button type="button" class="btn btn-secondary btn-sm" style="padding: 2px 6px;" onclick="HavalandApp.openEditTransaksiModal('${e2(t.id)}', event)" title="Edit Transaksi">
+                    <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
                   </button>
-                  ` : ''}
-                  ${(typeof HavalandAuth !== 'undefined' && HavalandAuth.isLoggedIn()) ? `
-                  <button class="btn btn-sm" style="color: var(--danger); padding: 2px 6px; border: 1px solid rgba(239, 68, 68, 0.25); background: transparent;" onclick="HavalandApp.hapusTransaksi('${e2(t.id)}', event)" title="Hapus Transaksi (Pengguna Login)">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                  <button type="button" class="btn btn-sm" style="color: var(--danger); padding: 2px 6px; border: 1px solid rgba(239, 68, 68, 0.25); background: transparent;" onclick="HavalandApp.hapusTransaksi('${e2(t.id)}', event)" title="Hapus Transaksi (Admin / Bendahara)">
+                    <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                   </button>
                   ` : ''}
                 </div>
@@ -708,110 +1563,253 @@ const HavalandApp = {
     }
   },
 
-  // Buka Modal Kwitansi Digital Resmi RT Havaland
-  openKwitansi(trxId) {
+  isValidPhotoSrc(url) {
+    const s = typeof url === "string" ? url.trim() : "";
+    return Boolean(s && (s.startsWith("data:image/") || s.startsWith("https://")));
+  },
+
+  getReceiptDownloadFilename(trxId, src) {
+    const s = String(src || "").toLowerCase();
+    let ext = "jpg";
+    if (s.startsWith("data:image/webp") || s.includes(".webp")) ext = "webp";
+    else if (s.startsWith("data:image/png") || s.includes(".png")) ext = "png";
+    return `kwitansi-${trxId}.${ext}`;
+  },
+
+  populateKwitansiMetadata(trx) {
+    const ekw = HavalandUtils.escapeHtml.bind(HavalandUtils);
+    const fieldValues = {
+      tanggal: HavalandUtils.formatTanggal(trx.tanggal),
+      kategori: trx.kategori || "-",
+      uraian: trx.uraian || "-",
+      metode: trx.metode || "-",
+      pj: trx.pj || "-",
+      bukti: trx.bukti || "-",
+      nominal: HavalandUtils.formatRupiah(trx.nominal)
+    };
+
+    ["kwt-empty-", "kwt-"].forEach(prefix => {
+      Object.entries(fieldValues).forEach(([key, val]) => {
+        const el = document.getElementById(`${prefix}${key}`);
+        if (el) el.textContent = val;
+      });
+
+      const backdateRow = document.getElementById(`${prefix}backdate-row`);
+      const backdateVal = document.getElementById(`${prefix}backdate-val`);
+      if (backdateRow && backdateVal) {
+        if (trx.isBackdate) {
+          const noteText = trx.backdateNote || trx.catatan || "Diinput dengan tanggal mundur (backdate)";
+          backdateVal.innerHTML = `<span class="badge badge-warning badge-backdate">Input Backdate</span> <span style="font-size: 0.78rem;">${ekw(noteText)}</span>`;
+          backdateRow.style.display = "flex";
+        } else {
+          backdateRow.style.display = "none";
+          backdateVal.textContent = "-";
+        }
+      }
+    });
+
+    const emptyIdEl = document.getElementById("kwt-empty-id");
+    if (emptyIdEl) emptyIdEl.textContent = trx.id;
+    const nomorIdEl = document.getElementById("kwt-nomor-id");
+    if (nomorIdEl) nomorIdEl.textContent = `No. Transaksi: ${trx.id}`;
+  },
+
+  renderKwitansiState(trx, isLoading = false) {
+    const rawFoto = typeof trx.buktiFoto === "string" ? trx.buktiFoto.trim() : "";
+    const hasPhoto = !isLoading && this.isValidPhotoSrc(rawFoto);
+    const isFinance = typeof HavalandAuth !== "undefined" && HavalandAuth.isFinanceManager();
+
+    const titleEl = document.getElementById("modal-kwitansi-title");
+    const subtitleEl = document.getElementById("modal-kwitansi-subtitle");
+    if (titleEl) {
+      titleEl.textContent = isLoading || hasPhoto ? `Kwitansi Transaksi: ${trx.id}` : "Belum Ada Kwitansi";
+    }
+    if (subtitleEl) {
+      if (isLoading) {
+        subtitleEl.textContent = "Mengambil dokumentasi foto kwitansi dari server...";
+      } else {
+        subtitleEl.textContent = hasPhoto
+          ? "Dokumentasi foto kwitansi atau nota resmi yang diunggah"
+          : `Transaksi ${trx.id} belum memiliki gambar atau foto kwitansi`;
+      }
+    }
+
+    const loadingStateEl = document.getElementById("kwt-loading-state");
+    const emptyStateEl = document.getElementById("kwt-empty-state");
+    const photoViewEl = document.getElementById("kwt-photo-view");
+    const photoImgEl = document.getElementById("kwt-photo-img");
+    const downloadBtn = document.getElementById("kwt-download-btn");
+    const printBtn = document.getElementById("kwt-print-btn");
+    const uploadShortcutBtn = document.getElementById("kwt-upload-shortcut-btn");
+    const photoAdminBar = document.getElementById("kwt-photo-admin-bar");
+
+    if (loadingStateEl) loadingStateEl.style.display = isLoading ? "block" : "none";
+    if (emptyStateEl) emptyStateEl.style.display = !isLoading && !hasPhoto ? "block" : "none";
+    if (photoViewEl) photoViewEl.style.display = hasPhoto ? "block" : "none";
+
+    if (photoImgEl) {
+      if (hasPhoto) {
+        photoImgEl.src = rawFoto;
+        photoImgEl.alt = `Foto kwitansi ${trx.uraian || trx.id}`;
+      } else {
+        photoImgEl.removeAttribute("src");
+      }
+    }
+
+    if (downloadBtn) {
+      if (hasPhoto) {
+        downloadBtn.href = rawFoto;
+        downloadBtn.download = this.getReceiptDownloadFilename(trx.id, rawFoto);
+        downloadBtn.style.display = "inline-flex";
+      } else {
+        downloadBtn.setAttribute("href", "#");
+        downloadBtn.style.display = "none";
+      }
+    }
+
+    if (printBtn) printBtn.style.display = hasPhoto ? "inline-flex" : "none";
+    if (uploadShortcutBtn) uploadShortcutBtn.style.display = (!isLoading && !hasPhoto && isFinance) ? "inline-flex" : "none";
+    if (photoAdminBar) photoAdminBar.style.display = (hasPhoto && isFinance) ? "flex" : "none";
+  },
+
+  // Buka Modal Kwitansi (Foto Asli atau Pop-up Belum Ada Kwitansi; dukung lazy-load dari API)
+  async openKwitansi(trxId) {
     const trx = HavalandData.transaksi.find(t => t.id === trxId);
     if (!trx) return;
 
-    const isMasuk = trx.jenis === "masuk";
+    this._activeKwitansiTrxId = trx.id;
+    this.populateKwitansiMetadata(trx);
 
-    document.getElementById("modal-kwitansi-title").textContent = `Kwitansi Transaksi: ${trx.id}`;
-    document.getElementById("kwt-nomor-id").textContent = `No. Resi: ${trx.id}`;
-    document.getElementById("kwt-jenis-title").textContent = isMasuk ? "TANDA BUKTI PENERIMAAN KAS" : "TANDA BUKTI PENGELUARAN KAS";
-    document.getElementById("kwt-tanggal").textContent = HavalandUtils.formatTanggal(trx.tanggal);
-    document.getElementById("kwt-kategori").textContent = trx.kategori;
-    document.getElementById("kwt-uraian").textContent = trx.uraian;
-    document.getElementById("kwt-metode").textContent = trx.metode || "Transfer";
-    document.getElementById("kwt-pj").textContent = trx.pj || "Bendahara Kas RT 04";
-    document.getElementById("kwt-bukti").textContent = trx.bukti || "-";
-    document.getElementById("kwt-nominal").textContent = HavalandUtils.formatRupiah(trx.nominal);
-    document.getElementById("kwt-terbilang").textContent = isMasuk ? "Lunas Diverifikasi Masuk ke Kas RT 04" : "Disetujui & Dikeluarkan untuk Keperluan Warga";
-    document.getElementById("kwt-tgl-ttd").textContent = HavalandUtils.formatTanggal(trx.tanggal);
+    const hasLoadedPhoto = this.isValidPhotoSrc(trx.buktiFoto);
+    const needsLazyFetch = !hasLoadedPhoto && Boolean(trx.hasBuktiFoto) && this.isCloudConnected;
 
+    this.renderKwitansiState(trx, needsLazyFetch);
     this.openModal("modal-kwitansi");
+
+    const modalBodyEl = document.querySelector("#modal-kwitansi .modal-body");
+    if (modalBodyEl) modalBodyEl.scrollTop = 0;
+
+    if (needsLazyFetch) {
+      try {
+        const res = await fetch(`/api/transaksi?id=${encodeURIComponent(trx.id)}`, { cache: "no-store" });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json && json.success && json.data && this.isValidPhotoSrc(json.data.buktiFoto)) {
+          trx.buktiFoto = json.data.buktiFoto;
+          trx.hasBuktiFoto = true;
+        } else {
+          trx.hasBuktiFoto = false;
+        }
+      } catch (_) {
+        // Fallback bersih ke status Belum Ada Kwitansi jika foto gagal diambil
+      }
+      if (this._activeKwitansiTrxId === trx.id) {
+        this.renderKwitansiState(trx, false);
+        if (modalBodyEl) modalBodyEl.scrollTop = 0;
+      }
+    }
+  },
+
+  openEditFromKwitansi() {
+    const trxId = this._activeKwitansiTrxId;
+    if (!trxId) return;
+    this.closeModal("modal-kwitansi");
+    this.openEditTransaksiModal(trxId);
+    setTimeout(() => {
+      document.getElementById("edit-trx-bukti-foto-input")?.focus();
+    }, 150);
   },
 
   // =========================================================================
-  // JADWAL KEGIATAN RUTIN
+  // AGENDA GUYUPAN & KEGIATAN WARGA (DIKELOLA ADMIN RT)
   // =========================================================================
   filterKegiatan(kategori, btnEl) {
+    this.currentKegiatanFilter = kategori || "semua";
     // Update active pill
     if (btnEl) {
       document.querySelectorAll("#kegiatan-filter-pills .pill-btn").forEach(p => p.classList.remove("active"));
       btnEl.classList.add("active");
     }
 
-    this.renderKegiatan(kategori);
+    this.renderKegiatan(this.currentKegiatanFilter);
   },
 
-  renderKegiatan(kategoriFilter = "semua") {
+  renderKegiatan(kategoriFilter = this.currentKegiatanFilter || "semua") {
+    this.currentKegiatanFilter = kategoriFilter || "semua";
+    this.renderGuyupanHighlight();
+
     const container = document.getElementById("kegiatan-cards-stream");
     if (!container) return;
 
-    const list = HavalandData.kegiatan.filter(k => {
-      if (kategoriFilter === "semua") return true;
-      return k.kategori === kategoriFilter;
+    const allKegiatan = Array.isArray(HavalandData.kegiatan) ? HavalandData.kegiatan : [];
+    const list = allKegiatan.filter(k => {
+      if (this.currentKegiatanFilter === "semua") return true;
+      return k.kategori === this.currentKegiatanFilter;
     });
+
+    const isAdmin = typeof HavalandAuth !== "undefined" && HavalandAuth.isAdmin();
+
+    if (allKegiatan.length === 0) {
+      container.innerHTML = `
+        <div class="card agenda-empty-state">
+          <div class="agenda-empty-icon" aria-hidden="true">
+            <svg width="26" height="26" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+          </div>
+          <h3 class="agenda-empty-title">Belum Ada Agenda Kegiatan</h3>
+          <p class="agenda-empty-desc">
+            Daftar agenda guyupan, senam, kerja bakti, pengajian, maupun rapat warga masih kosong. Pengisian agenda dilakukan secara resmi oleh Admin RT.
+          </p>
+          ${isAdmin ? `
+            <div class="agenda-empty-actions">
+              <button type="button" class="btn btn-primary btn-sm" onclick="HavalandApp.openTambahKegiatanModal()">
+                Tambah Agenda Pertama
+              </button>
+            </div>
+          ` : ""}
+        </div>
+      `;
+      return;
+    }
+
+    if (list.length === 0) {
+      const ekEmpty = HavalandUtils.escapeHtml.bind(HavalandUtils);
+      container.innerHTML = `
+        <div class="card agenda-empty-state">
+          <h3 class="agenda-empty-title">Belum Ada Agenda di Kategori Ini</h3>
+          <p class="agenda-empty-desc">Tidak ada agenda untuk filter kategori "${ekEmpty(this.currentKegiatanFilter)}".</p>
+          <div class="agenda-empty-actions">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="HavalandApp.filterKegiatan('semua', document.querySelector('#kegiatan-filter-pills .pill-btn'))">
+              Tampilkan Semua Agenda
+            </button>
+          </div>
+        </div>
+      `;
+      return;
+    }
 
     let html = "";
     list.forEach(k => {
-      // Piket siskamling table if exists
-      let piketTableHtml = "";
-      if (k.jadwalPiket) {
-        let rows = "";
-        const ek = HavalandUtils.escapeHtml.bind(HavalandUtils);
-        k.jadwalPiket.forEach(p => {
-          rows += `
-            <tr>
-              <td><strong>${ek(p.hari)}</strong></td>
-              <td><span class="badge badge-info">${ek(p.blok)}</span></td>
-              <td style="font-size: 0.8rem; color: var(--text-secondary);">${ek(p.petugas)}</td>
-            </tr>
-          `;
-        });
-        piketTableHtml = `
-          <div style="margin-top: 0.85rem; border-top: 1px dashed var(--surface-border); padding-top: 0.75rem;">
-            <div style="font-size: 0.82rem; font-weight: 700; margin-bottom: 0.4rem; color: var(--primary);">Jadwal Giliran Ronda Tiap Malam:</div>
-            <div class="table-responsive">
-              <table class="piket-table">
-                <thead>
-                  <tr>
-                    <th>Hari</th>
-                    <th>Giliran Blok</th>
-                    <th>Warga Piket Pendamping</th>
-                  </tr>
-                </thead>
-                <tbody>${rows}</tbody>
-              </table>
-            </div>
-          </div>
-        `;
-      }
-
       const ek2 = HavalandUtils.escapeHtml.bind(HavalandUtils);
       html += `
         <div class="activity-card">
           <div class="activity-main" style="flex: 1;">
             <div class="activity-date-badge">
-              <div class="activity-date-day">${k.tipe === 'Rutin' ? 'RUTIN' : 'AGENDA'}</div>
+              <div class="activity-date-day">${k.tipe === 'Rutin' || k.tipe === 'Rutin Mingguan' ? 'RUTIN' : 'AGENDA'}</div>
               <div class="activity-date-month">${ek2(k.kategori)}</div>
             </div>
             <div class="activity-details" style="flex: 1;">
               <div style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 4px; flex-wrap: wrap;">
-                <span class="badge badge-success">${ek2(k.statusBadge || 'Aktif')}</span>
-                <span style="font-size: 0.78rem; font-weight: 700; color: var(--primary);">⏱ ${ek2(k.waktuNext)}</span>
+                <span class="badge badge-success">${ek2(k.statusBadge || 'Terjadwal')}</span>
+                <span style="font-size: 0.78rem; font-weight: 700; color: var(--primary);">${ek2(k.waktuNext)}</span>
               </div>
               <h3 style="font-size: 1.15rem; font-weight: 800;">${ek2(k.judul)}</h3>
               <p style="font-size: 0.85rem; color: var(--text-secondary);">${ek2(k.deskripsi)}</p>
               
               <div class="activity-meta-tags">
-                <span>📍 Lokasi: <strong>${ek2(k.lokasi)}</strong></span>
-                <span>👤 Koordinator: <strong>${ek2(k.koordinator)}</strong></span>
-                <span>🔄 Frekuensi: ${ek2(k.frekuensi)}</span>
-                <span class="audit-badge">📝 Pencatat: ${ek2(k.createdBy || k.koordinator)}</span>
+                <span>Lokasi: <strong>${ek2(k.lokasi)}</strong></span>
+                <span>Koordinator: <strong>${ek2(k.koordinator)}</strong></span>
+                <span>Frekuensi: ${ek2(k.frekuensi)}</span>
+                <span class="audit-badge">Pencatat: ${ek2(k.createdBy || k.koordinator)}</span>
               </div>
-
-              ${piketTableHtml}
             </div>
           </div>
           <div class="activity-actions" style="flex-direction: column; align-self: flex-start;">
@@ -823,12 +1821,12 @@ const HavalandApp = {
               <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
               Simpan ke Kalender
             </button>
-            ${(typeof HavalandAuth !== 'undefined' && (HavalandAuth.isAdmin() || HavalandAuth.isPengurus())) ? `
-            <button class="btn btn-secondary btn-sm" style="font-size: 0.75rem;" onclick="HavalandApp.openEditKegiatanModal('${ek2(k.id)}')" title="Edit Jadwal Kegiatan">
+            ${isAdmin ? `
+            <button class="btn btn-secondary btn-sm" style="font-size: 0.75rem;" onclick="HavalandApp.openEditKegiatanModal('${ek2(k.id)}')" title="Edit Jadwal Agenda">
               <svg class="w-3.5 h-3.5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
-              Edit Jadwal
+              Edit Agenda
             </button>
-            <button class="btn btn-sm" style="color: var(--danger); border: 1px solid rgba(239, 68, 68, 0.25); background: transparent; font-size: 0.75rem;" onclick="HavalandApp.hapusKegiatan('${ek2(k.id)}')" title="Hapus Jadwal Kegiatan">
+            <button class="btn btn-sm" style="color: var(--danger); border: 1px solid rgba(239, 68, 68, 0.25); background: transparent; font-size: 0.75rem;" onclick="HavalandApp.hapusKegiatan('${ek2(k.id)}')" title="Hapus Agenda">
               <svg class="w-3.5 h-3.5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
               Hapus
             </button>
@@ -845,7 +1843,7 @@ const HavalandApp = {
     const k = HavalandData.kegiatan.find(item => item.id === actId);
     if (!k) return;
 
-    const pesan = `*PENGUMUMAN WARGA HAVALAND (RT 04 / RW 08)*%0A%0A*Kegiatan:* ${k.judul}%0A*Waktu:* ${k.waktuNext}%0A*Lokasi:* ${k.lokasi}%0A*Koordinator:* ${k.koordinator}%0A%0A${k.deskripsi}%0A%0ASalam kompak & guyub warga Havaland! 🏡🌿`;
+    const pesan = `*PENGUMUMAN WARGA HAVALAND (RT 04 / RW 08)*%0A%0A*Kegiatan:* ${k.judul}%0A*Waktu:* ${k.waktuNext}%0A*Lokasi:* ${k.lokasi}%0A*Koordinator:* ${k.koordinator}%0A%0A${k.deskripsi}%0A%0ASalam kompak warga Havaland.`;
     window.open(`https://api.whatsapp.com/send?text=${pesan}`, "_blank");
   },
 
@@ -879,6 +1877,42 @@ END:VCALENDAR`;
   // =========================================================================
   // DATA WARGA HAVALAND (DIREKTORI WARGA)
   // =========================================================================
+  initWargaView() {
+    let savedView = "grid";
+    try {
+      const stored = localStorage.getItem("havaland_warga_view");
+      if (stored === "grid" || stored === "list") {
+        savedView = stored;
+      }
+    } catch (e) { }
+    this.wargaViewMode = savedView;
+    this.syncWargaViewUI();
+  },
+
+  setWargaView(mode) {
+    const nextMode = mode === "list" ? "list" : "grid";
+    this.wargaViewMode = nextMode;
+    try {
+      localStorage.setItem("havaland_warga_view", nextMode);
+    } catch (e) { }
+    this.syncWargaViewUI();
+  },
+
+  syncWargaViewUI() {
+    const mode = this.wargaViewMode === "list" ? "list" : "grid";
+    const grid = document.getElementById("warga-grid-container");
+    if (grid) {
+      grid.classList.toggle("resident-grid", mode === "grid");
+      grid.classList.toggle("resident-list", mode === "list");
+      grid.setAttribute("data-view-mode", mode);
+    }
+    document.querySelectorAll("[data-warga-view]").forEach(btn => {
+      const isMatch = btn.getAttribute("data-warga-view") === mode;
+      btn.classList.toggle("active", isMatch);
+      btn.setAttribute("aria-pressed", isMatch ? "true" : "false");
+    });
+  },
+
   renderWarga() {
     this.filterWarga();
   },
@@ -917,11 +1951,14 @@ END:VCALENDAR`;
     const grid = document.getElementById("warga-grid-container");
     if (!grid) return;
 
+    this.syncWargaViewUI();
+
     if (filtered.length === 0) {
       grid.innerHTML = `<div class="card" style="grid-column: 1 / -1; text-align: center; padding: 2rem; color: var(--text-muted);">Tidak ada warga yang sesuai pencarian.</div>`;
       return;
     }
 
+    const ew = HavalandUtils.escapeHtml.bind(HavalandUtils);
     let html = "";
     filtered.forEach(w => {
       const isLunas = w.iuranBulanIni;
@@ -932,55 +1969,41 @@ END:VCALENDAR`;
 
       let vehiclesHtml = "";
       w.platKendaraan.forEach(plat => {
-        if (plat !== "-") {
-          vehiclesHtml += `<span class="vehicle-pill">🚗 ${plat}</span> `;
+        if (plat && plat !== "-") {
+          vehiclesHtml += `<span class="vehicle-pill tabular-nums">${ew(plat)}</span> `;
         }
       });
 
       html += `
-        <div class="resident-card" onclick="HavalandApp.openDetailWarga('${w.id}')">
-          <div>
-            <div class="resident-top">
-              <div class="house-badge">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
-                ${w.blok}
-              </div>
-              <span class="badge ${badgeHunian}">${w.statusHunian}</span>
+        <div class="resident-row">
+          <div class="resident-row-left">
+            <div class="house-badge tabular-nums">${ew(w.blok)}</div>
+            <div class="resident-row-identity">
+              <div class="resident-row-name">${ew(w.namaKK)}</div>
+              <div class="resident-row-sub">${ew(w.jabatan || 'Warga Havaland')} • ${w.jumlahJiwa} jiwa</div>
             </div>
-
-            <h3 class="resident-name">${w.namaKK}</h3>
-            <div class="resident-role">${w.jabatan || 'Warga Havaland'}</div>
           </div>
 
-          <div class="resident-meta">
-            <div class="meta-row" style="justify-content: space-between;">
-              <span>Jumlah Jiwa: <strong>${w.jumlahJiwa} orang</strong></span>
-              <span class="badge ${isLunas ? 'badge-success' : 'badge-danger'}">
-                ${isLunas ? 'Iuran Lunas' : 'Belum Lunas'}
-              </span>
-            </div>
+          <div class="resident-row-middle">
+            <span class="badge ${badgeHunian}">${ew(w.statusHunian)}</span>
+            <span class="badge ${isLunas ? 'badge-success' : 'badge-danger'}">
+              ${isLunas ? 'Iuran Lunas' : 'Belum Lunas'}
+            </span>
+            ${vehiclesHtml}
+          </div>
 
-            ${vehiclesHtml ? `
-              <div style="margin-top: 4px;">
-                <div style="font-size: 0.72rem; color: var(--text-muted); margin-bottom: 2px;">Kendaraan Terdaftar:</div>
-                <div style="display: flex; flex-wrap: wrap; gap: 4px;">${vehiclesHtml}</div>
-              </div>
-            ` : ''}
-
+          <div class="resident-row-actions">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="HavalandApp.openDetailWarga('${ew(w.id)}')">
+              Detail
+            </button>
             ${(typeof HavalandAuth !== 'undefined' && HavalandAuth.isAdmin()) ? `
-              <div style="margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--surface-border); display: flex; justify-content: flex-end; gap: 0.4rem;" onclick="event.stopPropagation()">
-                <button type="button" class="btn btn-secondary btn-sm" style="padding: 2px 8px; font-size: 0.72rem; height: 26px;" onclick="HavalandApp.openFormWargaModal('${w.id}')" title="Edit Data Warga">
-                  ✏️ Edit
-                </button>
-                <button type="button" class="btn btn-sm" style="color: var(--danger); padding: 2px 8px; font-size: 0.72rem; height: 26px; border: 1px solid rgba(239, 68, 68, 0.25); background: transparent;" onclick="HavalandApp.hapusWarga('${w.id}')" title="Hapus Warga">
-                  🗑️ Hapus
-                </button>
-              </div>
-            ` : `
-              <div style="margin-top: 8px; text-align: right;">
-                <span style="font-size: 0.78rem; font-weight: 700; color: var(--primary);">Lihat Profil & Kontak →</span>
-              </div>
-            `}
+              <button type="button" class="btn btn-secondary btn-sm" onclick="HavalandApp.openFormWargaModal('${ew(w.id)}')" title="Edit Data Warga">
+                Edit
+              </button>
+              <button type="button" class="btn btn-sm" style="color: var(--danger); border: 1px solid rgba(239, 68, 68, 0.25); background: transparent;" onclick="HavalandApp.hapusWarga('${ew(w.id)}')" title="Hapus Warga">
+                Hapus
+              </button>
+            ` : ''}
           </div>
         </div>
       `;
@@ -1050,10 +2073,10 @@ END:VCALENDAR`;
         </a>
         ${(typeof HavalandAuth !== 'undefined' && HavalandAuth.isAdmin()) ? `
           <button type="button" class="btn btn-secondary" style="flex: 1; min-width: 110px;" onclick="HavalandApp.closeModal('modal-detail-warga'); HavalandApp.openFormWargaModal('${w.id}')">
-            ✏️ Edit Data
+            Edit Data
           </button>
           <button type="button" class="btn btn-danger" style="flex: 0 0 auto;" onclick="HavalandApp.closeModal('modal-detail-warga'); HavalandApp.hapusWarga('${w.id}')">
-            🗑️ Hapus
+            Hapus
           </button>
         ` : ''}
       </div>
@@ -1070,38 +2093,53 @@ END:VCALENDAR`;
     const container = document.getElementById("kontak-list-container");
     if (!container) return;
 
+    const ea = HavalandUtils.escapeHtml.bind(HavalandUtils);
+    const isAdmin = typeof HavalandAuth !== "undefined" && HavalandAuth.isAdmin();
     let html = "";
+
     HavalandData.profile.kontakDarurat.forEach((c, index) => {
+      const telDigits = String(c.nomor || "").replace(/[^0-9]/g, "");
+      const hasWa = !!c.wa;
+      const primaryColsClass = hasWa ? "kontak-primary-pair" : "kontak-primary-single";
+
       html += `
         <div class="kontak-card-item">
-          <div style="display: flex; align-items: center; gap: 0.85rem; min-width: 0; flex: 1 1 auto;">
-            <div style="width: 42px; height: 42px; min-width: 42px; border-radius: var(--radius-full); background: rgba(6, 95, 70, 0.1); color: var(--primary); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+          <div class="kontak-card-info">
+            <div class="kontak-card-icon" aria-hidden="true">
               <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
             </div>
-            <div style="min-width: 0; flex: 1;">
-              <div style="font-weight: 700; color: var(--text-primary); font-size: 0.92rem; line-height: 1.3;">${c.nama}</div>
-              <div style="font-size: 0.76rem; color: var(--primary-light); font-weight: 600; margin-top: 2px;">${c.role} • ${c.nomor}</div>
+            <div class="kontak-card-text">
+              <div class="kontak-card-title">${ea(c.nama)}</div>
+              <div class="kontak-card-meta">
+                <span>${ea(c.role)}</span>
+                <span class="kontak-meta-sep" aria-hidden="true">•</span>
+                <span class="kontak-card-number tabular-nums">${ea(c.nomor)}</span>
+              </div>
             </div>
           </div>
-          <div style="display: flex; gap: 0.45rem; flex-shrink: 0; align-items: center; flex-wrap: wrap;">
-            <a href="tel:${c.nomor.replace(/[^0-9]/g, '')}" class="btn btn-secondary btn-sm" style="white-space: nowrap; height: 34px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px;" title="Telepon Langsung">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
-              <span>Panggil</span>
-            </a>
-            ${c.wa ? `
-              <a href="https://wa.me/${c.wa}?text=Halo%20${encodeURIComponent(c.nama)},%20saya%20warga%20Havaland" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm" style="white-space: nowrap; height: 34px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px;" title="Chat WhatsApp">
-                <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.669-.699c.969.54 1.764.819 2.791.819h.005c3.18 0 5.767-2.586 5.768-5.766 0-3.18-2.587-5.765-5.773-5.765zm3.364 8.163c-.144.405-.837.774-1.17.824-.312.045-.634.055-1.921-.479-1.503-.623-2.47-2.148-2.545-2.247-.075-.1-1.01-1.344-1.01-2.564 0-1.22.639-1.82.866-2.066.227-.247.498-.309.664-.309.166 0 .332.002.477.01.155.008.363-.058.567.433.21.505.719 1.752.782 1.88.063.128.105.279.021.446-.084.167-.126.27-.25.417-.125.148-.263.33-.375.443-.125.125-.255.261-.11.51.145.249.645 1.066 1.385 1.725.952.848 1.755 1.111 2.004 1.236.249.125.395.104.541-.063.146-.167.625-.729.791-.979.166-.25.332-.208.562-.125.229.083 1.458.687 1.708.812.25.125.417.188.479.292.062.104.062.604-.082 1.009z"/></svg>
-                <span>WA</span>
+          <div class="kontak-card-actions">
+            <div class="kontak-actions-primary ${primaryColsClass}">
+              <a href="tel:${telDigits}" class="btn btn-secondary btn-sm kontak-action-btn" title="Telepon Langsung">
+                <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
+                <span>Panggil</span>
               </a>
-            ` : ''}
-            ${(typeof HavalandAuth !== 'undefined' && HavalandAuth.isAdmin()) ? `
-              <button type="button" class="btn btn-secondary btn-sm" style="white-space: nowrap; height: 34px; padding: 0 9px; font-size: 0.72rem; display: inline-flex; align-items: center; gap: 4px;" onclick="HavalandApp.openFormKontakModal(${index})" title="Edit Kontak">
-                <span>✏️ Edit</span>
-              </button>
-              <button type="button" class="btn btn-sm" style="white-space: nowrap; height: 34px; padding: 0 8px; font-size: 0.72rem; color: var(--danger); border: 1px solid rgba(239, 68, 68, 0.25); background: transparent; display: inline-flex; align-items: center;" onclick="HavalandApp.hapusKontak(${index})" title="Hapus Kontak">
-                <span>🗑️</span>
-              </button>
-            ` : ''}
+              ${hasWa ? `
+                <a href="https://wa.me/${encodeURIComponent(c.wa)}?text=Halo%20${encodeURIComponent(c.nama)},%20saya%20warga%20Havaland" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp btn-sm kontak-action-btn" title="Chat WhatsApp">
+                  <svg class="w-3.5 h-3.5" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.669-.699c.969.54 1.764.819 2.791.819h.005c3.18 0 5.767-2.586 5.768-5.766 0-3.18-2.587-5.765-5.773-5.765zm3.364 8.163c-.144.405-.837.774-1.17.824-.312.045-.634.055-1.921-.479-1.503-.623-2.47-2.148-2.545-2.247-.075-.1-1.01-1.344-1.01-2.564 0-1.22.639-1.82.866-2.066.227-.247.498-.309.664-.309.166 0 .332.002.477.01.155.008.363-.058.567.433.21.505.719 1.752.782 1.88.063.128.105.279.021.446-.084.167-.126.27-.25.417-.125.148-.263.33-.375.443-.125.125-.255.261-.11.51.145.249.645 1.066 1.385 1.725.952.848 1.755 1.111 2.004 1.236.249.125.395.104.541-.063.146-.167.625-.729.791-.979.166-.25.332-.208.562-.125.229.083 1.458.687 1.708.812.25.125.417.188.479.292.062.104.062.604-.082 1.009z"/></svg>
+                  <span>WA</span>
+                </a>
+              ` : ""}
+            </div>
+            ${isAdmin ? `
+              <div class="kontak-actions-admin">
+                <button type="button" class="btn btn-secondary btn-sm kontak-admin-btn" onclick="HavalandApp.openFormKontakModal(${index})" title="Edit Kontak">
+                  <span>Edit</span>
+                </button>
+                <button type="button" class="btn btn-outline-danger btn-sm kontak-admin-btn kontak-btn-hapus" onclick="HavalandApp.hapusKontak(${index})" title="Hapus Kontak">
+                  <span>Hapus</span>
+                </button>
+              </div>
+            ` : ""}
           </div>
         </div>
       `;
@@ -1112,51 +2150,66 @@ END:VCALENDAR`;
 
   renderAspirasi() {
     const container = document.getElementById("aspirasi-list-container");
-    if (!container) return;
-
-    const list = HavalandData.aspirasi;
+    const list = Array.isArray(HavalandData.aspirasi) ? HavalandData.aspirasi : [];
     const badgeCount = document.getElementById("aspirasi-count-badge");
     if (badgeCount) badgeCount.textContent = `${list.length} Laporan`;
 
-    let html = "";
-    const ea = HavalandUtils.escapeHtml.bind(HavalandUtils);
-    list.forEach(a => {
-      let badgeStatus = "badge-warning";
-      if (a.status === "Selesai") badgeStatus = "badge-success";
-      else if (a.status === "Diproses") badgeStatus = "badge-info";
-
-      html += `
-        <div style="background: var(--bg-subtle); border: 1px solid var(--surface-border); border-radius: var(--radius-md); padding: 1rem;">
-          <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.4rem;">
-            <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-              <span class="badge ${badgeStatus}">${ea(a.status)}</span>
-              <span class="badge badge-purple">${ea(a.kategori)}</span>
-              <span style="font-size: 0.75rem; color: var(--text-muted);">${HavalandUtils.formatTanggalSingkat(a.tanggal)}</span>
-            </div>
-            <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap;">
-              <span style="font-size: 0.75rem; font-weight: 700; color: var(--danger);">Urgensi: ${ea(a.urgensi)}</span>
-              ${(typeof HavalandAuth !== 'undefined' && HavalandAuth.isAdmin()) ? `
-              <button type="button" class="btn btn-secondary btn-sm" style="padding: 1px 7px; font-size: 0.7rem; height: 24px;" onclick="HavalandApp.openEditAspirasiModal('${ea(a.id)}')" title="Edit / Tanggapi Laporan">
-                ✏️ Edit & Tanggapi
-              </button>
-              <button type="button" class="btn btn-sm" style="color: var(--danger); padding: 1px 6px; border: 1px solid rgba(239, 68, 68, 0.25); background: transparent; font-size: 0.7rem; height: 24px;" onclick="HavalandApp.hapusAspirasi('${ea(a.id)}')" title="Hapus Aspirasi (Admin RT)">
-                Hapus
-              </button>
-              ` : ''}
-            </div>
+    if (container) {
+      if (list.length === 0) {
+        container.innerHTML = `
+          <div class="aspirasi-empty-state">
+            Belum ada laporan atau aspirasi fasilitas yang tercatat. Klik <strong>Kirim Laporan Baru</strong> untuk menyampaikan laporan fasilitas umum.
           </div>
+        `;
+      } else {
+        let html = "";
+        const ea = HavalandUtils.escapeHtml.bind(HavalandUtils);
+        const canAdmin = typeof HavalandAuth !== 'undefined' && HavalandAuth.isAdmin();
+        const canPengurus = typeof HavalandAuth !== 'undefined' && (canAdmin || HavalandAuth.isPengurus());
+        list.forEach(a => {
+          let badgeStatus = "badge-warning";
+          if (a.status === "Selesai") badgeStatus = "badge-success";
+          else if (a.status === "Diproses") badgeStatus = "badge-info";
 
-          <h4 style="font-size: 0.95rem; font-weight: 700; margin-bottom: 0.35rem; color: var(--text-primary);">${ea(a.judul)}</h4>
-          <div style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 0.6rem;">Oleh: <strong>${ea(a.pelapor)}</strong></div>
+          html += `
+            <div class="aspirasi-card">
+              <div class="aspirasi-card-top">
+                <div class="aspirasi-badges">
+                  <span class="badge ${badgeStatus}">${ea(a.status)}</span>
+                  <span class="badge badge-purple">${ea(a.kategori)}</span>
+                  <span class="aspirasi-date tabular-nums">${HavalandUtils.formatTanggalSingkat(a.tanggal)}</span>
+                </div>
+                <div class="aspirasi-actions">
+                  <span class="aspirasi-urgency">Urgensi: ${ea(a.urgensi)}</span>
+                  ${canPengurus ? `
+                  <button type="button" class="btn btn-secondary btn-sm aspirasi-btn" onclick="HavalandApp.openEditAspirasiModal('${ea(a.id)}')" title="Edit / Tanggapi Laporan">
+                    Edit & Tanggapi
+                  </button>
+                  ` : ''}
+                  ${canAdmin ? `
+                  <button type="button" class="btn btn-outline-danger btn-sm aspirasi-btn" onclick="HavalandApp.hapusAspirasi('${ea(a.id)}')" title="Hapus Aspirasi (Admin RT)">
+                    Hapus
+                  </button>
+                  ` : ''}
+                </div>
+              </div>
 
-          <div style="background: var(--surface); padding: 0.6rem 0.85rem; border-radius: var(--radius-sm); border-left: 3px solid var(--primary); font-size: 0.8rem; color: var(--text-secondary);">
-            <strong>Tanggapan Pengurus RT:</strong> ${ea(a.tanggapan)}
-          </div>
-        </div>
-      `;
-    });
+              <h4 class="aspirasi-title">${ea(a.judul)}</h4>
+              <div class="aspirasi-reporter">Oleh: <strong>${ea(a.pelapor)}</strong></div>
 
-    container.innerHTML = html;
+              <div class="aspirasi-reply">
+                <strong>Tanggapan Pengurus RT:</strong> ${ea(a.tanggapan)}
+              </div>
+            </div>
+          `;
+        });
+        container.innerHTML = html;
+      }
+    }
+
+    if (typeof HavalandProposals !== "undefined") {
+      HavalandProposals.renderSlider();
+    }
   },
 
   async handleKirimAspirasi(event) {
@@ -1176,11 +2229,11 @@ END:VCALENDAR`;
     if (!nama || !isi) return;
 
     const newAspirasi = {
-      id: `ASP-00${HavalandData.aspirasi.length + 1}`,
+      id: `ASP-${Date.now().toString().slice(-6)}`,
       pelapor: nama,
       kategori: kategori,
       judul: isi,
-      tanggal: new Date().toISOString().slice(0, 10),
+      tanggal: this.getLocalTodayISO ? this.getLocalTodayISO() : new Date().toISOString().slice(0, 10),
       status: "Diproses",
       tanggapan: "Laporan telah diterima sistem dan segera diteruskan ke Seksi terkait.",
       urgensi: urgensi,
@@ -1188,11 +2241,8 @@ END:VCALENDAR`;
     };
 
     HavalandData.aspirasi.unshift(newAspirasi);
-
-    // Simpan ke LocalStorage sebagai backup
-    const saved = HavalandUtils.loadStorage("custom_aspirasi", []);
-    saved.unshift(newAspirasi);
-    HavalandUtils.saveStorage("custom_aspirasi", saved);
+    HavalandUtils.saveStorage("custom_aspirasi_v2", HavalandData.aspirasi);
+    HavalandUtils.saveStorage("custom_aspirasi", HavalandData.aspirasi);
 
     this.renderAspirasi();
     this.closeModal("modal-aspirasi");
@@ -1201,20 +2251,8 @@ END:VCALENDAR`;
     if (typeof HavalandBackup !== "undefined") HavalandBackup.autoSnapshot();
     HavalandUtils.showToast("Laporan Terkirim", "Terima kasih, aspirasi fasilitas Anda telah dicatat pengurus RT!", "success");
 
-    // Kirim ke Vercel Cloud Database jika API tersedia
-    try {
-      const authHeaders = { "Content-Type": "application/json" };
-      if (HavalandAuth.serverToken) {
-        authHeaders["Authorization"] = `Bearer ${HavalandAuth.serverToken}`;
-      }
-      fetch("/api/aspirasi", {
-        method: "POST",
-        headers: authHeaders,
-        body: JSON.stringify(newAspirasi)
-      });
-    } catch (e) {
-      console.log("Cloud sync aspirasi dilewati (mode offline).");
-    }
+    this.syncCloudMutation("/api/aspirasi", "POST", newAspirasi)
+      .then(res => { if (res && (res.unauthorized || res.error)) this.fetchCloudData(false); });
   },
 
   hapusAspirasi(aspId) {
@@ -1225,11 +2263,14 @@ END:VCALENDAR`;
     const user = HavalandAuth.getCurrentUser();
     if (!confirm(`Hapus catatan aspirasi ${aspId}? Tindakan ini akan dicatat atas nama ${user.nama}.`)) return;
 
+    HavalandData.aspirasi = HavalandData.aspirasi.filter(a => a.id !== aspId);
     HavalandUtils.saveStorage("custom_aspirasi_v2", HavalandData.aspirasi);
     HavalandUtils.saveStorage("custom_aspirasi", HavalandData.aspirasi);
     this.renderAspirasi();
     if (typeof HavalandBackup !== "undefined") HavalandBackup.autoSnapshot();
     HavalandUtils.showToast("Aspirasi Dihapus", `Laporan ${aspId} berhasil dihapus oleh ${user.nama}`, "info");
+    this.syncCloudMutation("/api/aspirasi", "DELETE", { id: aspId })
+      .then(res => { if (res && (res.unauthorized || res.error)) this.fetchCloudData(false); });
   },
 
   // =========================================================================
@@ -1303,6 +2344,9 @@ END:VCALENDAR`;
 
     const isLunas = iuranVal === "Lunas";
 
+    let savedWarga = null;
+    let isEdit = false;
+
     if (idVal) {
       // Edit data yang sudah ada
       const idx = HavalandData.warga.findIndex(w => w.id === idVal);
@@ -1321,11 +2365,16 @@ END:VCALENDAR`;
           iuranBulanIni: isLunas,
           terakhirBayar: terakhirVal
         };
+        savedWarga = HavalandData.warga[idx];
+        isEdit = true;
       }
       HavalandUtils.showToast("Data Diperbarui", `Data warga ${blokVal} (${namaVal}) berhasil diperbarui!`, "success");
     } else {
       // Tambah warga baru
-      const newId = `W-${blokVal.replace(/[^a-zA-Z0-9]/g, '') || Date.now().toString(36)}`;
+      let newId = `W-${blokVal.replace(/[^a-zA-Z0-9]/g, '') || Date.now().toString(36)}`;
+      if (HavalandData.warga.some(w => w.id === newId)) {
+        newId = `${newId}-${Date.now().toString().slice(-3)}`;
+      }
       const newWarga = {
         id: newId,
         blok: blokVal,
@@ -1341,6 +2390,7 @@ END:VCALENDAR`;
         terakhirBayar: terakhirVal
       };
       HavalandData.warga.push(newWarga);
+      savedWarga = newWarga;
       HavalandUtils.showToast("Warga Ditambahkan", `Warga baru ${blokVal} (${namaVal}) berhasil ditambahkan ke direktori!`, "success");
     }
 
@@ -1355,6 +2405,9 @@ END:VCALENDAR`;
     this.filterWarga();
     this.renderKPIs();
     if (typeof HavalandBackup !== "undefined") HavalandBackup.autoSnapshot();
+    if (savedWarga) {
+      this.syncCloudMutation("/api/warga", isEdit ? "PUT" : "POST", savedWarga);
+    }
   },
 
   hapusWarga(wargaId) {
@@ -1378,6 +2431,7 @@ END:VCALENDAR`;
     this.renderKPIs();
     if (typeof HavalandBackup !== "undefined") HavalandBackup.autoSnapshot();
     HavalandUtils.showToast("Warga Dihapus", `Data warga ${w.blok} (${w.namaKK}) berhasil dihapus.`, "info");
+    this.syncCloudMutation("/api/warga", "DELETE", { id: wargaId });
   },
 
   // =========================================================================
@@ -1425,17 +2479,23 @@ END:VCALENDAR`;
     const nomorVal = document.getElementById("form-kontak-nomor").value.trim();
     const waVal = document.getElementById("form-kontak-wa").value.trim().replace(/[^0-9]/g, '');
 
+    const idxParsed = idxVal !== "" ? parseInt(idxVal, 10) : NaN;
+    const existing = (!isNaN(idxParsed) && HavalandData.profile.kontakDarurat[idxParsed])
+      ? HavalandData.profile.kontakDarurat[idxParsed]
+      : null;
+
     const contactObj = {
+      id: (existing && existing.id) ? existing.id : `KTK-${Date.now().toString().slice(-6)}`,
       nama: namaVal,
       role: roleVal,
       nomor: nomorVal,
       wa: waVal,
-      icon: "phone"
+      icon: (existing && existing.icon) ? existing.icon : "phone"
     };
 
-    if (idxVal !== "" && !isNaN(parseInt(idxVal, 10))) {
-      const idx = parseInt(idxVal, 10);
-      HavalandData.profile.kontakDarurat[idx] = contactObj;
+    const isCloudUpdate = !!(existing && existing.id);
+    if (existing) {
+      HavalandData.profile.kontakDarurat[idxParsed] = contactObj;
       HavalandUtils.showToast("Kontak Diperbarui", `Kontak "${namaVal}" berhasil diperbarui!`, "success");
     } else {
       HavalandData.profile.kontakDarurat.push(contactObj);
@@ -1446,6 +2506,7 @@ END:VCALENDAR`;
     this.closeModal("modal-form-kontak");
     this.renderKontak();
     if (typeof HavalandBackup !== "undefined") HavalandBackup.autoSnapshot();
+    this.syncCloudMutation("/api/kontak", isCloudUpdate ? "PUT" : "POST", contactObj);
   },
 
   hapusKontak(index) {
@@ -1463,6 +2524,9 @@ END:VCALENDAR`;
     this.renderKontak();
     if (typeof HavalandBackup !== "undefined") HavalandBackup.autoSnapshot();
     HavalandUtils.showToast("Kontak Dihapus", `Kontak "${c.nama}" telah dihapus.`, "info");
+    if (c.id) {
+      this.syncCloudMutation("/api/kontak", "DELETE", { id: c.id });
+    }
   },
 
   // =========================================================================
@@ -1511,22 +2575,26 @@ END:VCALENDAR`;
     this.renderAspirasi();
     if (typeof HavalandBackup !== "undefined") HavalandBackup.autoSnapshot();
     HavalandUtils.showToast("Laporan Diperbarui", `Status laporan "${a.judul.slice(0, 30)}..." berhasil diperbarui ke "${a.status}"!`, "success");
+    this.syncCloudMutation("/api/aspirasi", "PUT", a);
   },
 
   // =========================================================================
-  // CRUD LENGKAP ADMINISTRATOR RT & PENGURUS: EDIT JADWAL KEGIATAN
+  // CRUD KHUSUS ADMINISTRATOR RT: EDIT AGENDA / KEGIATAN WARGA
   // =========================================================================
   openEditKegiatanModal(kegId) {
-    if (!HavalandAuth.isAdmin() && !HavalandAuth.isPengurus()) {
-      HavalandUtils.showToast("Akses Terbatas", "Hanya Administrator atau Pengurus RT yang dapat mengedit jadwal kegiatan.", "error");
+    if (!HavalandAuth.isAdmin()) {
+      HavalandUtils.showToast("Akses Terbatas", "Hanya Administrator RT yang dapat mengedit agenda kegiatan.", "error");
       return;
     }
     const k = HavalandData.kegiatan.find(item => item.id === kegId);
     if (!k) return;
 
+    const validCategories = ["Guyupan", "Kebersihan", "Olahraga", "Keagamaan", "Pertemuan"];
+    const normalizedKategori = validCategories.includes(k.kategori) ? k.kategori : "Guyupan";
+
     document.getElementById("edit-keg-id").value = k.id;
     document.getElementById("edit-keg-judul").value = k.judul;
-    document.getElementById("edit-keg-kategori").value = k.kategori;
+    document.getElementById("edit-keg-kategori").value = normalizedKategori;
     document.getElementById("edit-keg-tipe").value = k.tipe || "Rutin";
     document.getElementById("edit-keg-waktu").value = k.waktuNext || k.frekuensi;
     document.getElementById("edit-keg-lokasi").value = k.lokasi;
@@ -1539,8 +2607,8 @@ END:VCALENDAR`;
 
   handleEditKegiatan(event) {
     event.preventDefault();
-    if (!HavalandAuth.isAdmin() && !HavalandAuth.isPengurus()) {
-      HavalandUtils.showToast("Akses Terbatas", "Hanya Administrator atau Pengurus RT yang dapat mengedit jadwal kegiatan.", "error");
+    if (!HavalandAuth.isAdmin()) {
+      HavalandUtils.showToast("Akses Terbatas", "Hanya Administrator RT yang dapat mengedit agenda kegiatan.", "error");
       return;
     }
 
@@ -1557,25 +2625,29 @@ END:VCALENDAR`;
     k.statusBadge = document.getElementById("edit-keg-badge").value.trim();
     k.deskripsi = document.getElementById("edit-keg-deskripsi").value.trim();
 
-    HavalandUtils.saveStorage("custom_kegiatan", HavalandData.kegiatan);
+    HavalandUtils.saveStorage("custom_kegiatan_v2", HavalandData.kegiatan);
     this.closeModal("modal-edit-kegiatan");
-    this.renderKegiatan("semua");
+    this.renderKegiatan(this.currentKegiatanFilter || "semua");
+    this.renderBerandaHighlights();
     if (typeof HavalandBackup !== "undefined") HavalandBackup.autoSnapshot();
-    HavalandUtils.showToast("Kegiatan Diperbarui", `Jadwal "${k.judul}" berhasil diperbarui!`, "success");
+    HavalandUtils.showToast("Agenda Diperbarui", `Agenda "${k.judul}" berhasil diperbarui!`, "success");
+    this.syncCloudMutation("/api/kegiatan", "PUT", k);
   },
 
   // =========================================================================
-  // CRUD LENGKAP ADMINISTRATOR RT & BENDAHARA: EDIT TRANSAKSI KAS
+  // CRUD LENGKAP ADMINISTRATOR RT & BENDAHARA: EDIT TRANSAKSI KAS (TERMASUK BACKDATE)
   // =========================================================================
-  openEditTransaksiModal(trxId, e) {
+  async openEditTransaksiModal(trxId, e) {
     if (e) e.stopPropagation();
-    if (!HavalandAuth.isAdmin() && !HavalandAuth.isBendahara()) {
-      HavalandUtils.showToast("Akses Terbatas", "Hanya Administrator atau Bendahara RT yang dapat mengedit transaksi kas.", "error");
+    if (!HavalandAuth.isFinanceManager()) {
+      HavalandUtils.showToast("Akses Terbatas", "Hanya Administrator RT atau Bendahara RT yang dapat mengedit transaksi kas.", "error");
       return;
     }
     const t = HavalandData.transaksi.find(item => item.id === trxId);
     if (!t) return;
 
+    this._editingTrxId = t.id;
+    this._editingTrxWasBackdate = Boolean(t.isBackdate);
     document.getElementById("edit-trx-id").value = t.id;
     document.getElementById("edit-trx-tanggal").value = t.tanggal;
     document.getElementById("edit-trx-jenis").value = t.jenis;
@@ -1584,15 +2656,39 @@ END:VCALENDAR`;
     document.getElementById("edit-trx-uraian").value = t.uraian;
     document.getElementById("edit-trx-metode").value = t.metode;
     document.getElementById("edit-trx-pj").value = t.pj;
+    const buktiEditEl = document.getElementById("edit-trx-bukti");
+    if (buktiEditEl) buktiEditEl.value = (t.bukti && t.bukti !== "-") ? t.bukti : "";
     document.getElementById("edit-trx-catatan").value = t.catatan || "";
+    this.setTrxPhotoPreview("edit", t.buktiFoto || "");
+
+    const chk = document.getElementById("edit-trx-is-backdate");
+    if (chk) {
+      chk.checked = Boolean(t.isBackdate || (t.tanggal && t.tanggal < this.getLocalTodayISO()));
+    }
+    this.updateBackdatePreview("edit", true);
 
     this.openModal("modal-edit-transaksi");
+
+    // Jika foto tersimpan lazy di server, muat otomatis untuk pratinjau Edit
+    if (t.hasBuktiFoto && !t.buktiFoto && this.isCloudConnected) {
+      try {
+        const res = await fetch(`/api/transaksi?id=${encodeURIComponent(t.id)}`, { cache: "no-store" });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json && json.success && json.data && this.isValidPhotoSrc(json.data.buktiFoto)) {
+          t.buktiFoto = json.data.buktiFoto;
+          const modalOpen = document.getElementById("modal-edit-transaksi")?.classList.contains("active");
+          if (modalOpen && this._editingTrxId === t.id && !document.getElementById("edit-trx-bukti-foto-input")?.files?.length) {
+            this.setTrxPhotoPreview("edit", t.buktiFoto);
+          }
+        }
+      } catch (_) {}
+    }
   },
 
-  handleEditTransaksi(event) {
+  async handleEditTransaksi(event) {
     event.preventDefault();
-    if (!HavalandAuth.isAdmin() && !HavalandAuth.isBendahara()) {
-      HavalandUtils.showToast("Akses Terbatas", "Hanya Administrator atau Bendahara RT yang dapat mengedit transaksi kas.", "error");
+    if (!HavalandAuth.isFinanceManager()) {
+      HavalandUtils.showToast("Akses Terbatas", "Hanya Administrator RT atau Bendahara RT yang dapat mengedit transaksi kas.", "error");
       return;
     }
 
@@ -1600,35 +2696,69 @@ END:VCALENDAR`;
     const t = HavalandData.transaksi.find(item => item.id === trxId);
     if (!t) return;
 
-    t.tanggal = document.getElementById("edit-trx-tanggal").value;
+    const user = HavalandAuth.getCurrentUser();
+    const prevTanggal = t.tanggal;
+    const tanggal = document.getElementById("edit-trx-tanggal").value;
+    const explicitBackdate = Boolean(document.getElementById("edit-trx-is-backdate")?.checked);
+    const movedBackward = Boolean(tanggal && prevTanggal && tanggal < prevTanggal);
+    const bdMeta = this.buildBackdateMeta(tanggal, explicitBackdate || movedBackward, t, true);
+
+    t.tanggal = tanggal;
     t.jenis = document.getElementById("edit-trx-jenis").value;
     t.kategori = document.getElementById("edit-trx-kategori").value.trim();
     t.nominal = parseInt(document.getElementById("edit-trx-nominal").value, 10) || 0;
     t.uraian = document.getElementById("edit-trx-uraian").value.trim();
     t.metode = document.getElementById("edit-trx-metode").value.trim();
     t.pj = document.getElementById("edit-trx-pj").value.trim();
+    t.bukti = document.getElementById("edit-trx-bukti")?.value.trim() || "-";
+    t.buktiFoto = (document.getElementById("edit-trx-bukti-foto")?.value || "").trim();
+    t.hasBuktiFoto = Boolean(t.buktiFoto);
     t.catatan = document.getElementById("edit-trx-catatan").value.trim();
+    t.isBackdate = bdMeta.isBackdate;
+    t.recordedDate = bdMeta.recordedDate;
+    t.backdateNote = bdMeta.backdateNote;
+    t.updatedAt = new Date().toISOString();
+    t.updatedBy = user ? `${user.nama} (${user.role})` : "Admin / Bendahara";
 
-    HavalandUtils.saveStorage("custom_transaksi_full", HavalandData.transaksi);
+    this.sortTransaksiList();
+    HavalandUtils.saveStorage("custom_transaksi_v2", HavalandData.transaksi);
     this.recalculateSummary();
+    this.ensureDatePresetCovers(t.tanggal);
     this.closeModal("modal-edit-transaksi");
-    this.filterTransaksi();
     this.renderKPIs();
+    this.renderMiniChart();
+    this.renderExpenseAllocations();
+    this.filterTransaksi();
+    this.renderBerandaHighlights();
     if (typeof HavalandBackup !== "undefined") HavalandBackup.autoSnapshot();
-    HavalandUtils.showToast("Transaksi Diperbarui", `Catatan transaksi ${t.id} berhasil diperbarui!`, "success");
+
+    HavalandUtils.showToast(
+      t.isBackdate ? "Transaksi Backdate Diperbarui" : "Transaksi Diperbarui",
+      t.isBackdate ? `${t.id} diperbarui dengan catatan Input Backdate.` : `Catatan transaksi ${t.id} berhasil diperbarui!`,
+      "success"
+    );
+
+    const syncRes = await this.syncCloudMutation("/api/transaksi", "PUT", t);
+    if (syncRes && syncRes.ok && syncRes.json && syncRes.json.data) {
+      t.buktiFoto = syncRes.json.data.buktiFoto || "";
+      t.hasBuktiFoto = Boolean(syncRes.json.data.hasBuktiFoto || t.buktiFoto);
+      HavalandUtils.saveStorage("custom_transaksi_v2", HavalandData.transaksi);
+      this.filterTransaksi();
+      this.renderBerandaHighlights();
+    }
   },
 
   // =========================================================================
-  // TAMBAH & KELOLA TRANSAKSI KAS (CRUD WARGA & PENGURUS DENGAN AUDIT PENCATAT)
+  // TAMBAH & KELOLA TRANSAKSI KAS (KHUSUS ADMIN RT & BENDAHARA, SUPPORT BACKDATE)
   // =========================================================================
   openTambahTransaksiModal() {
     if (!HavalandAuth.isLoggedIn()) {
-      HavalandUtils.showToast("Akses Diperlukan", "Silakan masuk akun terlebih dahulu untuk mencatat transaksi buku kas.", "info");
+      HavalandUtils.showToast("Akses Diperlukan", "Pencatatan buku kas hanya tersedia untuk Admin RT dan Bendahara RT. Silakan masuk terlebih dahulu.", "info");
       HavalandAuth.openLoginModal();
       return;
     }
-    if (!HavalandAuth.isBendahara() && !HavalandAuth.isAdmin()) {
-      HavalandUtils.showToast("Akses Terbatas", "Pencatatan buku kas hanya dapat dilakukan oleh Bendahara RT atau Administrator RT.", "warning");
+    if (!HavalandAuth.isFinanceManager()) {
+      HavalandUtils.showToast("Akses Terbatas", "Hanya Administrator RT atau Bendahara RT yang dapat memperbarui keuangan kas.", "warning");
       return;
     }
     const user = HavalandAuth.getCurrentUser();
@@ -1636,19 +2766,28 @@ END:VCALENDAR`;
     if (pjInput && user) {
       pjInput.value = `${user.nama} (${user.role})`;
     }
-    document.getElementById("new-trx-tanggal").value = new Date().toISOString().slice(0, 10);
+    const tanggalEl = document.getElementById("new-trx-tanggal");
+    if (tanggalEl) tanggalEl.value = this.getLocalTodayISO();
+    const chk = document.getElementById("new-trx-is-backdate");
+    if (chk) chk.checked = false;
+    const buktiEl = document.getElementById("new-trx-bukti");
+    if (buktiEl) buktiEl.value = "";
+    const catEl = document.getElementById("new-trx-catatan");
+    if (catEl) catEl.value = "";
+    this.clearTrxPhoto("new");
+    this.updateBackdatePreview("new", true);
     this.openModal("modal-tambah-trx");
   },
 
   async handleTambahTransaksi(event) {
     event.preventDefault();
     if (!HavalandAuth.isLoggedIn()) {
-      HavalandUtils.showToast("Akses Masuk Diperlukan", "Anda dalam Mode Tamu. Silakan masuk akun terlebih dahulu untuk mencatat transaksi.", "warning");
+      HavalandUtils.showToast("Akses Masuk Diperlukan", "Silakan masuk akun Admin RT atau Bendahara terlebih dahulu untuk mencatat transaksi.", "warning");
       HavalandAuth.openLoginModal();
       return;
     }
-    if (!HavalandAuth.isBendahara() && !HavalandAuth.isAdmin()) {
-      HavalandUtils.showToast("Akses Terbatas", "Pencatatan buku kas hanya dapat dilakukan oleh Bendahara RT atau Administrator RT.", "warning");
+    if (!HavalandAuth.isFinanceManager()) {
+      HavalandUtils.showToast("Akses Terbatas", "Hanya Administrator RT atau Bendahara RT yang dapat memperbarui keuangan kas.", "warning");
       return;
     }
     const user = HavalandAuth.getCurrentUser();
@@ -1659,17 +2798,22 @@ END:VCALENDAR`;
     const nominal = parseInt(document.getElementById("new-trx-nominal").value, 10);
     const metode = document.getElementById("new-trx-metode").value;
     const pj = document.getElementById("new-trx-pj").value.trim();
-    const bukti = document.getElementById("new-trx-bukti").value.trim() || `KWT-${Date.now().toString().slice(-4)}`;
+    const bukti = document.getElementById("new-trx-bukti").value.trim() || "-";
+    const buktiFoto = (document.getElementById("new-trx-bukti-foto")?.value || "").trim();
+    const customCatatan = (document.getElementById("new-trx-catatan")?.value || "").trim();
+    const explicitBackdate = Boolean(document.getElementById("new-trx-is-backdate")?.checked);
 
     if (!uraian || isNaN(nominal) || nominal <= 0) {
       HavalandUtils.showToast("Gagal", "Mohon isi uraian dan nominal yang valid", "error");
       return;
     }
 
-    const pencatatInfo = user ? `${user.nama} (${user.role})` : "Pengurus RT 04";
+    const pencatatInfo = user ? `${user.nama} (${user.role})` : "Admin / Bendahara RT 04";
+    const bdMeta = this.buildBackdateMeta(tanggal, explicitBackdate, null, false);
+    const suffixNum = String(Date.now()).slice(-4);
 
     const newTrx = {
-      id: `TRX-${tanggal.replace(/-/g, '').slice(0, 6)}-${(HavalandData.transaksi.length + 1).toString().padStart(3, '0')}`,
+      id: `TRX-${tanggal.replace(/-/g, '').slice(0, 6)}-${suffixNum}`,
       tanggal: tanggal,
       jenis: jenis,
       kategori: kategori,
@@ -1678,81 +2822,96 @@ END:VCALENDAR`;
       metode: metode,
       pj: pj,
       bukti: bukti,
+      buktiFoto: buktiFoto,
+      hasBuktiFoto: Boolean(buktiFoto),
       status: "Verified",
       createdBy: pencatatInfo,
       createdAt: new Date().toISOString(),
-      catatan: `Dicatat oleh ${pencatatInfo}`
+      recordedDate: bdMeta.recordedDate,
+      isBackdate: bdMeta.isBackdate,
+      backdateNote: bdMeta.backdateNote,
+      catatan: customCatatan
     };
 
     HavalandData.transaksi.unshift(newTrx);
-
-    // Simpan ke LocalStorage sebagai cadangan instan
-    const saved = HavalandUtils.loadStorage("custom_transaksi", []);
-    saved.unshift(newTrx);
-    HavalandUtils.saveStorage("custom_transaksi", saved);
+    this.sortTransaksiList();
+    HavalandUtils.saveStorage("custom_transaksi_v2", HavalandData.transaksi);
 
     this.recalculateSummary();
+    this.ensureDatePresetCovers(newTrx.tanggal);
     this.renderKPIs();
+    this.renderMiniChart();
+    this.renderExpenseAllocations();
     this.filterTransaksi();
     this.renderBerandaHighlights();
 
     this.closeModal("modal-tambah-trx");
     document.getElementById("form-tambah-trx").reset();
+    this.clearTrxPhoto("new");
+    const banner = document.getElementById("new-trx-backdate-banner");
+    if (banner) banner.style.display = "none";
 
     // Trigger auto snapshot backup jika aktif
     if (typeof HavalandBackup !== "undefined") {
       HavalandBackup.autoSnapshot();
     }
 
-    HavalandUtils.showToast("Berhasil Dicatat", `Transaksi ${newTrx.id} dicatat oleh ${pencatatInfo}!`, "success");
+    HavalandUtils.showToast(
+      newTrx.isBackdate ? "Transaksi Backdate Dicatat" : "Berhasil Dicatat",
+      newTrx.isBackdate
+        ? `Transaksi ${newTrx.id} dicatat sebagai Input Backdate oleh ${pencatatInfo}!`
+        : `Transaksi ${newTrx.id} dicatat oleh ${pencatatInfo}!`,
+      "success"
+    );
 
-    // Kirim ke Vercel Cloud Database jika API tersedia
-    try {
-      const authHeaders = { "Content-Type": "application/json" };
-      if (HavalandAuth.serverToken) {
-        authHeaders["Authorization"] = `Bearer ${HavalandAuth.serverToken}`;
-      }
-      fetch("/api/transaksi", {
-        method: "POST",
-        headers: authHeaders,
-        body: JSON.stringify(newTrx)
-      });
-    } catch (e) {
-      console.log("Cloud sync transaksi dilewati (mode offline).");
+    const syncRes = await this.syncCloudMutation("/api/transaksi", "POST", newTrx);
+    if (syncRes && syncRes.ok && syncRes.json && syncRes.json.data) {
+      newTrx.buktiFoto = syncRes.json.data.buktiFoto || "";
+      newTrx.hasBuktiFoto = Boolean(syncRes.json.data.hasBuktiFoto || newTrx.buktiFoto);
+      HavalandUtils.saveStorage("custom_transaksi_v2", HavalandData.transaksi);
+      this.filterTransaksi();
+      this.renderBerandaHighlights();
     }
   },
 
   hapusTransaksi(trxId, e) {
     if (e) e.stopPropagation();
     if (!HavalandAuth.isLoggedIn()) {
-      HavalandUtils.showToast("Akses Terbatas", "Anda dalam Mode Tamu (Hanya Lihat). Silakan masuk akun terlebih dahulu untuk menghapus transaksi kas.", "warning");
+      HavalandUtils.showToast("Akses Terbatas", "Anda dalam Mode Tamu (Hanya Lihat). Silakan masuk sebagai Admin atau Bendahara untuk menghapus transaksi kas.", "warning");
       HavalandAuth.openLoginModal();
+      return;
+    }
+    if (!HavalandAuth.isFinanceManager()) {
+      HavalandUtils.showToast("Akses Terbatas", "Hanya Administrator RT atau Bendahara RT yang dapat menghapus transaksi buku kas.", "warning");
       return;
     }
     const user = HavalandAuth.getCurrentUser();
     if (!confirm(`Hapus catatan transaksi ${trxId}? Tindakan ini akan dicatat atas nama ${user.nama}.`)) return;
 
     HavalandData.transaksi = HavalandData.transaksi.filter(t => t.id !== trxId);
-    HavalandUtils.saveStorage("custom_transaksi", HavalandData.transaksi);
+    HavalandUtils.saveStorage("custom_transaksi_v2", HavalandData.transaksi);
     this.recalculateSummary();
     this.renderKPIs();
+    this.renderMiniChart();
+    this.renderExpenseAllocations();
     this.filterTransaksi();
     this.renderBerandaHighlights();
     if (typeof HavalandBackup !== "undefined") HavalandBackup.autoSnapshot();
     HavalandUtils.showToast("Dihapus", `Transaksi ${trxId} berhasil dihapus oleh ${user.nama}`, "info");
+    this.syncCloudMutation("/api/transaksi", "DELETE", { id: trxId });
   },
 
   // =========================================================================
-  // TAMBAH & KELOLA JADWAL KEGIATAN (CRUD)
+  // TAMBAH & KELOLA AGENDA GUYUPAN / KEGIATAN (KHUSUS ADMIN RT)
   // =========================================================================
   openTambahKegiatanModal() {
     if (!HavalandAuth.isLoggedIn()) {
-      HavalandUtils.showToast("Akses Masuk Diperlukan", "Anda dalam Mode Tamu (Hanya Lihat). Silakan masuk akun terlebih dahulu untuk menambah jadwal kegiatan.", "info");
+      HavalandUtils.showToast("Akses Masuk Diperlukan", "Pengisian agenda hanya tersedia untuk Admin RT. Silakan masuk sebagai Admin terlebih dahulu.", "info");
       HavalandAuth.openLoginModal();
       return;
     }
-    if (!HavalandAuth.isPengurus() && !HavalandAuth.isAdmin()) {
-      HavalandUtils.showToast("Akses Terbatas", "Penambahan jadwal kegiatan lingkungan dilakukan oleh Pengurus RT atau Administrator RT.", "warning");
+    if (!HavalandAuth.isAdmin()) {
+      HavalandUtils.showToast("Khusus Admin RT", "Penambahan maupun pengelolaan agenda kegiatan hanya dapat dilakukan oleh Administrator RT.", "warning");
       return;
     }
     const user = HavalandAuth.getCurrentUser();
@@ -1766,12 +2925,12 @@ END:VCALENDAR`;
   handleTambahKegiatan(event) {
     event.preventDefault();
     if (!HavalandAuth.isLoggedIn()) {
-      HavalandUtils.showToast("Akses Masuk Diperlukan", "Anda dalam Mode Tamu. Silakan masuk akun terlebih dahulu untuk menambah jadwal kegiatan.", "warning");
+      HavalandUtils.showToast("Akses Masuk Diperlukan", "Silakan masuk sebagai Admin RT terlebih dahulu untuk menambah agenda.", "warning");
       HavalandAuth.openLoginModal();
       return;
     }
-    if (!HavalandAuth.isPengurus() && !HavalandAuth.isAdmin()) {
-      HavalandUtils.showToast("Akses Terbatas", "Penambahan jadwal kegiatan lingkungan dilakukan oleh Pengurus RT atau Administrator RT.", "warning");
+    if (!HavalandAuth.isAdmin()) {
+      HavalandUtils.showToast("Khusus Admin RT", "Hanya Administrator RT yang dapat menambah agenda kegiatan.", "warning");
       return;
     }
     const user = HavalandAuth.getCurrentUser();
@@ -1787,8 +2946,8 @@ END:VCALENDAR`;
     const pencatatInfo = `${user.nama} (${user.role})`;
 
     const newKeg = {
-      id: `ACT-${Date.now().toString().slice(-4)}`,
-      tipe: "Agenda Khusus",
+      id: `ACT-${Date.now().toString().slice(-6)}`,
+      tipe: status.includes("Rutin") ? "Rutin" : "Agenda Khusus",
       kategori: kategori,
       judul: nama,
       waktuNext: `${jadwal} • ${waktu}`,
@@ -1802,9 +2961,12 @@ END:VCALENDAR`;
     };
 
     HavalandData.kegiatan.unshift(newKeg);
-    const saved = HavalandUtils.loadStorage("custom_kegiatan", []);
-    saved.unshift(newKeg);
-    HavalandUtils.saveStorage("custom_kegiatan", saved);
+    HavalandUtils.saveStorage("custom_kegiatan_v2", HavalandData.kegiatan);
+
+    this.currentKegiatanFilter = "semua";
+    document.querySelectorAll("#kegiatan-filter-pills .pill-btn").forEach((p, idx) => {
+      p.classList.toggle("active", idx === 0);
+    });
 
     this.renderKegiatan("semua");
     this.renderBerandaHighlights();
@@ -1812,24 +2974,30 @@ END:VCALENDAR`;
     document.getElementById("form-tambah-kegiatan").reset();
 
     if (typeof HavalandBackup !== "undefined") HavalandBackup.autoSnapshot();
-    HavalandUtils.showToast("Jadwal Ditambahkan", `Agenda '${nama}' dicatat oleh ${user.nama}!`, "success");
+    HavalandUtils.showToast("Agenda Ditambahkan", `Agenda '${nama}' dicatat oleh ${user.nama}!`, "success");
+    this.syncCloudMutation("/api/kegiatan", "POST", newKeg);
   },
 
   hapusKegiatan(kegId) {
     if (!HavalandAuth.isLoggedIn()) {
-      HavalandUtils.showToast("Akses Terbatas", "Anda dalam Mode Tamu (Hanya Lihat). Silakan masuk akun untuk menghapus jadwal kegiatan.", "warning");
+      HavalandUtils.showToast("Akses Terbatas", "Silakan masuk sebagai Admin RT untuk menghapus agenda.", "warning");
       HavalandAuth.openLoginModal();
       return;
     }
+    if (!HavalandAuth.isAdmin()) {
+      HavalandUtils.showToast("Khusus Admin RT", "Hanya Administrator RT yang dapat menghapus agenda kegiatan.", "warning");
+      return;
+    }
     const user = HavalandAuth.getCurrentUser();
-    if (!confirm(`Hapus jadwal kegiatan ini? Tindakan ini akan dicatat atas nama ${user.nama}.`)) return;
+    if (!confirm(`Hapus agenda kegiatan ini? Tindakan ini akan dicatat atas nama ${user.nama}.`)) return;
 
     HavalandData.kegiatan = HavalandData.kegiatan.filter(k => k.id !== kegId);
-    HavalandUtils.saveStorage("custom_kegiatan", HavalandData.kegiatan);
-    this.renderKegiatan("semua");
+    HavalandUtils.saveStorage("custom_kegiatan_v2", HavalandData.kegiatan);
+    this.renderKegiatan(this.currentKegiatanFilter || "semua");
     this.renderBerandaHighlights();
     if (typeof HavalandBackup !== "undefined") HavalandBackup.autoSnapshot();
-    HavalandUtils.showToast("Agenda Dihapus", `Kegiatan berhasil dihapus oleh ${user.nama}`, "info");
+    HavalandUtils.showToast("Agenda Dihapus", `Agenda berhasil dihapus oleh ${user.nama}`, "info");
+    this.syncCloudMutation("/api/kegiatan", "DELETE", { id: kegId });
   },
 
   openSettingsModal() {
@@ -1847,7 +3015,7 @@ END:VCALENDAR`;
     // Populate datalist for transaction description suggestions
     const datalistTrx = document.getElementById("datalist-warga-trx");
     if (datalistTrx && HavalandData.warga) {
-      datalistTrx.innerHTML = HavalandData.warga.map(w => 
+      datalistTrx.innerHTML = HavalandData.warga.map(w =>
         `<option value="Iuran Kas September - ${w.namaKK} (${w.blok})"></option>`
       ).join("");
     }
@@ -2277,10 +3445,10 @@ END:VCALENDAR`;
       }
     }
 
-    // Render area aksi otentikasi iuran (Mode Tamu vs Pengguna Login)
+    // Render area aksi otentikasi iuran (Hanya Admin RT & Bendahara yang dapat memperbarui kas/iuran)
     const actionArea = document.getElementById("iuran-auth-action-area");
     if (actionArea) {
-      if (typeof HavalandAuth !== "undefined" && HavalandAuth.isLoggedIn()) {
+      if (typeof HavalandAuth !== "undefined" && HavalandAuth.isFinanceManager()) {
         const user = HavalandAuth.getCurrentUser();
         if (isLunas) {
           actionArea.innerHTML = `
@@ -2289,11 +3457,9 @@ END:VCALENDAR`;
                 <svg class="w-4 h-4 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
                 <span>Status: <strong>Lunas Terverifikasi</strong></span>
               </div>
-              ${HavalandAuth.isAdmin() ? `
-              <button type="button" class="btn btn-sm" style="color: var(--danger); background: transparent; border: 1px solid rgba(239, 68, 68, 0.3); font-size: 0.72rem; padding: 3px 8px;" onclick="HavalandApp.batalkanIuranRumahIni('${w.id}')" title="Batalkan status lunas (Admin/Pengurus)">
+              <button type="button" class="btn btn-sm" style="color: var(--danger); background: transparent; border: 1px solid rgba(239, 68, 68, 0.3); font-size: 0.72rem; padding: 3px 8px;" onclick="HavalandApp.batalkanIuranRumahIni('${w.id}')" title="Batalkan status lunas (Admin / Bendahara)">
                 Batalkan Lunas
               </button>
-              ` : ''}
             </div>
           `;
         } else {
@@ -2303,19 +3469,28 @@ END:VCALENDAR`;
               Verifikasi & Catat Masuk ke Buku Kas (Rp 350.000)
             </button>
             <div style="font-size: 0.72rem; color: var(--text-muted); text-align: center;">
-              Pencatat: <strong>${user.nama} (${user.role})</strong> • Otomatis masuk ke Buku Kas
+              Pencatat: <strong>${HavalandUtils.escapeHtml(user.nama)} (${HavalandUtils.escapeHtml(user.role)})</strong> • Otomatis masuk ke Buku Kas
             </div>
           `;
         }
+      } else if (typeof HavalandAuth !== "undefined" && HavalandAuth.isLoggedIn()) {
+        actionArea.innerHTML = `
+          <div style="background: var(--bg-subtle); border: 1px dashed var(--surface-border); border-radius: var(--radius-md); padding: 0.75rem 0.9rem; font-size: 0.8rem; color: var(--text-secondary);">
+            <div style="font-weight: 700; color: var(--text-primary); font-size: 0.82rem;">Akses Pembaruan Kas Terbatas</div>
+            <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">
+              Verifikasi pembayaran iuran dan pencatatan Buku Kas hanya dapat dilakukan oleh Admin RT atau Bendahara RT.
+            </div>
+          </div>
+        `;
       } else {
         actionArea.innerHTML = `
           <div style="background: var(--bg-subtle); border: 1px dashed var(--surface-border); border-radius: var(--radius-md); padding: 0.75rem 0.9rem; font-size: 0.8rem; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
             <div>
               <div style="font-weight: 700; color: var(--text-primary); font-size: 0.82rem; display: flex; align-items: center; gap: 0.35rem;">
-                <span>🔒</span> Mode Tamu (Hanya Lihat Data)
+                Mode Tamu (Hanya Lihat Data)
               </div>
               <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">
-                Untuk mengubah status iuran atau verifikasi mutasi kas, silakan masuk ke akun warga/pengurus.
+                Untuk memperbarui status iuran atau mutasi kas, silakan masuk sebagai Admin RT atau Bendahara RT.
               </div>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" style="font-size: 0.75rem; white-space: nowrap;" onclick="HavalandAuth.openLoginModal()">
@@ -2331,8 +3506,12 @@ END:VCALENDAR`;
 
   catatIuranRumahIni(wargaId) {
     if (!HavalandAuth.isLoggedIn()) {
-      HavalandUtils.showToast("Akses Terbatas", "Anda dalam Mode Tamu. Silakan masuk akun warga terlebih dahulu untuk mencatat pembayaran iuran.", "warning");
+      HavalandUtils.showToast("Akses Terbatas", "Silakan masuk sebagai Admin RT atau Bendahara untuk mencatat pembayaran iuran.", "warning");
       HavalandAuth.openLoginModal();
+      return;
+    }
+    if (!HavalandAuth.isFinanceManager()) {
+      HavalandUtils.showToast("Akses Terbatas", "Hanya Admin RT dan Bendahara RT yang dapat memperbarui kas & iuran.", "warning");
       return;
     }
 
@@ -2341,40 +3520,47 @@ END:VCALENDAR`;
 
     const user = HavalandAuth.getCurrentUser();
     const nominal = 350000;
-    const tanggal = new Date().toISOString().slice(0, 10);
+    const tanggal = this.getLocalTodayISO();
     const pencatatInfo = `${user.nama} (${user.role})`;
 
     const newTrx = {
-      id: `TRX-${tanggal.replace(/-/g, '').slice(0, 6)}-${(HavalandData.transaksi.length + 1).toString().padStart(3, '0')}`,
+      id: `TRX-${tanggal.replace(/-/g, '').slice(0, 6)}-${String(Date.now()).slice(-4)}`,
       tanggal: tanggal,
       jenis: "masuk",
-      kategori: "Iuran Bulanan",
-      uraian: `Iuran Kas September 2026 - ${w.namaKK} (${w.blok})`,
+      kategori: "Iuran Warga",
+      uraian: `Iuran Kas Bulanan - ${w.namaKK} (${w.blok})`,
       nominal: nominal,
       metode: "Transfer Bank",
       pj: pencatatInfo,
       bukti: `IUR-${w.blok.replace(/[^a-zA-Z0-9]/g, '')}-${Date.now().toString().slice(-4)}`,
+      buktiFoto: "",
       status: "Verified",
       createdBy: pencatatInfo,
       createdAt: new Date().toISOString(),
+      recordedDate: tanggal,
+      isBackdate: false,
+      backdateNote: "",
       catatan: `Pembayaran iuran dikonfirmasi oleh ${pencatatInfo}`
     };
 
     // Update status warga
     w.iuranBulanIni = true;
-    w.terakhirBayar = "September 2026";
+    w.statusIuran = "Lunas";
+    w.terakhirBayar = HavalandUtils.formatTanggalSingkat(tanggal);
 
-    // Simpan data transaksi
+    // Simpan data transaksi ke cache terpusat v2
     HavalandData.transaksi.unshift(newTrx);
-    const savedTrx = HavalandUtils.loadStorage("custom_transaksi", []);
-    savedTrx.unshift(newTrx);
-    HavalandUtils.saveStorage("custom_transaksi", savedTrx);
+    this.sortTransaksiList();
+    HavalandUtils.saveStorage("custom_transaksi_v2", HavalandData.transaksi);
 
     // Simpan data warga
     HavalandUtils.saveStorage("custom_warga_v2", HavalandData.warga);
 
     this.recalculateSummary();
+    this.ensureDatePresetCovers(tanggal);
     this.renderKPIs();
+    this.renderMiniChart();
+    this.renderExpenseAllocations();
     this.filterTransaksi();
     this.filterWarga();
     this.renderBerandaHighlights();
@@ -2389,6 +3575,14 @@ END:VCALENDAR`;
       `Iuran ${w.blok} (${w.namaKK}) Rp 350.000 telah diverifikasi dan masuk Buku Kas atas nama ${user.nama}!`,
       "success"
     );
+
+    this.syncCloudMutation("/api/warga", "PUT", {
+      id: w.id,
+      iuranBulanIni: true,
+      statusIuran: "Lunas",
+      terakhirBayar: w.terakhirBayar
+    });
+    this.syncCloudMutation("/api/transaksi", "POST", newTrx);
   },
 
   batalkanIuranRumahIni(wargaId) {
@@ -2397,15 +3591,27 @@ END:VCALENDAR`;
       HavalandAuth.openLoginModal();
       return;
     }
+    if (!HavalandAuth.isFinanceManager()) {
+      HavalandUtils.showToast("Akses Terbatas", "Hanya Admin RT dan Bendahara RT yang dapat mengubah status iuran.", "warning");
+      return;
+    }
     const w = HavalandData.warga.find(item => item.id === wargaId);
     if (!w) return;
     if (!confirm(`Batalkan status lunas iuran untuk rumah ${w.blok} (${w.namaKK})?`)) return;
 
     w.iuranBulanIni = false;
+    w.statusIuran = "Belum";
     HavalandUtils.saveStorage("custom_warga_v2", HavalandData.warga);
+    this.recalculateSummary();
+    this.renderKPIs();
     this.filterWarga();
     this.updateCekIuranDetail();
     HavalandUtils.showToast("Dibatalkan", `Status iuran ${w.blok} diubah menjadi Belum Terbayar.`, "info");
+    this.syncCloudMutation("/api/warga", "PUT", {
+      id: w.id,
+      iuranBulanIni: false,
+      statusIuran: "Belum"
+    });
   },
 
   kirimWAKonfirmasi() {
@@ -2476,7 +3682,7 @@ END:VCALENDAR`;
   },
 
   initDateInputs() {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = this.getLocalTodayISO();
     const dateInput = document.getElementById("new-trx-tanggal");
     if (dateInput) dateInput.value = today;
 
@@ -2495,7 +3701,19 @@ END:VCALENDAR`;
 const HavalandAuth = {
   currentUser: null,
   currentSession: null,
+  serverToken: null,
   THIRTY_DAYS_MS: 30 * 24 * 60 * 60 * 1000, // 30 hari dalam milidetik (2.592.000.000 ms)
+
+  getToken() {
+    if (this.serverToken && String(this.serverToken).includes(".")) {
+      return this.serverToken;
+    }
+    const candidate = this.currentSession && (this.currentSession.serverToken || this.currentSession.token);
+    if (candidate && String(candidate).includes(".")) {
+      return candidate;
+    }
+    return null;
+  },
 
   init() {
     try {
@@ -2510,6 +3728,7 @@ const HavalandAuth = {
           this.clearSession();
           this.currentUser = null;
           this.currentSession = null;
+          this.serverToken = null;
           this.updateUI();
 
           setTimeout(() => {
@@ -2527,6 +3746,7 @@ const HavalandAuth = {
         if (session.user) {
           this.currentUser = session.user;
           this.currentSession = session;
+          this.serverToken = this.getToken();
           const sisaHari = session.expiresAt
             ? Math.max(1, Math.ceil((session.expiresAt - now) / (24 * 60 * 60 * 1000)))
             : null;
@@ -2544,6 +3764,7 @@ const HavalandAuth = {
       this.clearSession();
       this.currentUser = null;
       this.currentSession = null;
+      this.serverToken = null;
     }
     this.updateUI();
   },
@@ -2579,6 +3800,10 @@ const HavalandAuth = {
       localStorage.removeItem("havaland_auth_session");
       localStorage.removeItem("havaland_auth_user");
     }
+
+    if (typeof HavalandSlider !== "undefined" && typeof HavalandSlider.flushUnsyncedSlides === "function" && this.isAdmin() && serverToken) {
+      HavalandSlider.flushUnsyncedSlides();
+    }
   },
 
   clearSession() {
@@ -2602,6 +3827,10 @@ const HavalandAuth = {
     return this.isAdmin() || this.currentUser.role === 'Bendahara RT';
   },
 
+  isFinanceManager() {
+    return this.isAdmin() || this.isBendahara();
+  },
+
   isPengurus() {
     if (!this.currentUser) return false;
     return this.isAdmin() || this.currentUser.role === 'Pengurus RT' || this.currentUser.role === 'Bendahara RT';
@@ -2609,6 +3838,35 @@ const HavalandAuth = {
 
   getCurrentUser() {
     return this.currentUser;
+  },
+
+  togglePasswordVisibility(inputId, btn) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    const isMasked = input.type === "password";
+    input.type = isMasked ? "text" : "password";
+    if (btn) {
+      btn.setAttribute("aria-pressed", isMasked ? "true" : "false");
+      const openIcon = btn.querySelector(".icon-eye-open");
+      const closedIcon = btn.querySelector(".icon-eye-closed");
+      if (openIcon) openIcon.style.display = isMasked ? "none" : "block";
+      if (closedIcon) closedIcon.style.display = isMasked ? "block" : "none";
+    }
+  },
+
+  resetPasswordField(inputId) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    input.type = "password";
+    const wrapper = input.closest ? input.closest(".password-input-wrapper") : null;
+    const btn = wrapper ? wrapper.querySelector(".password-toggle-btn") : null;
+    if (btn) {
+      btn.setAttribute("aria-pressed", "false");
+      const openIcon = btn.querySelector(".icon-eye-open");
+      const closedIcon = btn.querySelector(".icon-eye-closed");
+      if (openIcon) openIcon.style.display = "block";
+      if (closedIcon) closedIcon.style.display = "none";
+    }
   },
 
   openLoginModal(targetRole = null) {
@@ -2619,6 +3877,7 @@ const HavalandAuth = {
 
     if (userInput) userInput.value = "";
     if (passInput) passInput.value = "";
+    this.resetPasswordField("login-password");
     if (errMsg) errMsg.style.display = "none";
     if (rememberCheckbox) rememberCheckbox.checked = true;
 
@@ -2650,9 +3909,10 @@ const HavalandAuth = {
         body: JSON.stringify({ username: userVal, password: passVal })
       });
 
-      const result = await response.json();
+      let result = {};
+      try { result = await response.json(); } catch (parseErr) { }
 
-      if (result.success && result.user) {
+      if (response.ok && result.success && result.user) {
         // Server auth succeeded — save session with server token
         const serverUser = result.user;
         this.serverToken = result.token;
@@ -2669,6 +3929,17 @@ const HavalandAuth = {
         if (typeof HavalandSettings !== "undefined") {
           HavalandSettings.renderBackupSection();
         }
+        HavalandApp.fetchCloudData(false);
+        if (loginBtn) { loginBtn.disabled = false; loginBtn.textContent = "Masuk"; }
+        return;
+      }
+
+      if (response.status !== 404 && response.status !== 405 && response.status !== 501) {
+        if (errMsg) {
+          errMsg.textContent = result.error || "Nama pengguna atau kata sandi tidak cocok. Silakan coba lagi.";
+          errMsg.style.display = "block";
+        }
+        if (loginBtn) { loginBtn.disabled = false; loginBtn.textContent = "Masuk"; }
         return;
       }
     } catch (fetchErr) {
@@ -2705,7 +3976,7 @@ const HavalandAuth = {
         try {
           const list = JSON.parse(local);
           foundUser = list.find(u => u.username.toLowerCase() === userVal && u.password === passVal);
-        } catch (e) {}
+        } catch (e) { }
       }
 
       if (foundUser) {
@@ -2762,17 +4033,18 @@ const HavalandAuth = {
   },
 
   logout() {
+    const token = this.getToken();
     // Notify server to revoke token (fire-and-forget)
-    if (this.serverToken) {
+    if (token) {
       try {
         fetch("/api/auth/login", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "Authorization": `Bearer ${this.serverToken}`
+            "Authorization": `Bearer ${token}`
           },
           body: JSON.stringify({ action: "logout" })
-        }).catch(() => {});
+        }).catch(() => { });
       } catch (e) { /* ignore */ }
     }
     this.serverToken = null;
@@ -2789,9 +4061,9 @@ const HavalandAuth = {
       let infoSesi = "";
       if (this.currentSession && this.currentSession.expiresAt) {
         const sisaHari = Math.max(1, Math.ceil((this.currentSession.expiresAt - Date.now()) / (24 * 60 * 60 * 1000)));
-        infoSesi = `\n🔒 Status Sesi: Ingat Saya aktif (Sisa masa berlaku: ${sisaHari} hari lagi)\n`;
+        infoSesi = `\nStatus Sesi: Ingat Saya aktif (Sisa masa berlaku: ${sisaHari} hari lagi)\n`;
       } else if (this.currentSession && !this.currentSession.rememberMe) {
-        infoSesi = `\n🔒 Status Sesi: Sementara (akan keluar saat tab ditutup)\n`;
+        infoSesi = `\nStatus Sesi: Sementara (akan keluar saat tab ditutup)\n`;
       }
 
       const msg = `Halo ${this.currentUser.nama} (${this.currentUser.role})!${infoSesi}\nApakah Anda ingin keluar (Logout) atau mengganti akun?`;
@@ -2810,23 +4082,19 @@ const HavalandAuth = {
     if (!btn || !nameLabel) return;
 
     if (this.currentUser) {
-      let roleIcon = "👤";
       let roleBadge = "Warga";
       if (this.isAdmin()) {
-        roleIcon = "👑";
         roleBadge = "Admin";
       } else if (this.currentUser.role === "Bendahara RT") {
-        roleIcon = "💰";
         roleBadge = "Bendahara";
       } else if (this.currentUser.role === "Pengurus RT") {
-        roleIcon = "📋";
         roleBadge = "Pengurus";
       }
 
       const rawName = this.currentUser.nama.split(",")[0].trim();
       const parts = rawName.split(" ").filter(p => !["Ir.", "dr.", "H.", "Hj.", "Drs.", "Dr.", "ST", "S.T."].includes(p));
       const shortName = parts[0] || rawName.split(" ")[0];
-      nameLabel.innerHTML = `${roleIcon} ${shortName} <span style="font-size: 0.7rem; opacity: 0.85;">(${roleBadge})</span>`;
+      nameLabel.innerHTML = `${HavalandUtils.escapeHtml(shortName)} <span class="auth-role-hint" style="font-size: 0.7rem; opacity: 0.85;">(${roleBadge})</span>`;
       btn.classList.add("logged-in");
       btn.classList.remove("guest-mode");
       document.body.setAttribute("data-auth-state", "logged-in");
@@ -2839,7 +4107,7 @@ const HavalandAuth = {
 
       btn.setAttribute("title", `Masuk sebagai: ${this.currentUser.nama} (${this.currentUser.role})${sisaText} • Klik untuk keluar`);
     } else {
-      nameLabel.innerHTML = `<span>Mode Tamu</span> <span style="font-size: 0.7rem; opacity: 0.75;">(Hanya Lihat)</span>`;
+      nameLabel.innerHTML = `<span>Mode Tamu</span> <span class="auth-role-hint" style="font-size: 0.7rem; opacity: 0.85;">(Hanya Lihat)</span>`;
       btn.classList.remove("logged-in");
       btn.classList.add("guest-mode");
       btn.setAttribute("title", "Anda dalam Mode Tamu (Hanya Lihat Data). Klik untuk Masuk Akun Warga/Pengurus.");
@@ -2851,17 +4119,26 @@ const HavalandAuth = {
       btnKelola.style.display = this.isAdmin() ? "inline-flex" : "none";
     }
 
-    // Toggle tombol khusus admin (Tambah Warga, Tambah Kontak, dll.)
+    // Toggle tombol khusus admin (Tambah Warga, Tambah Agenda, Tambah Kontak, dll.)
     document.querySelectorAll(".admin-only-btn").forEach(el => {
       el.style.display = this.isAdmin() ? "inline-flex" : "none";
+    });
+
+    // Toggle tombol khusus pengelola keuangan kas (Admin RT & Bendahara RT)
+    document.querySelectorAll(".finance-only-btn").forEach(el => {
+      el.style.display = this.isFinanceManager() ? "inline-flex" : "none";
     });
 
     // Refresh antarmuka dinamis sesuai status hak akses (CRUD/Hapus/Vote/Iuran)
     if (typeof HavalandApp !== "undefined" && HavalandApp.initialized) {
       HavalandApp.filterWarga();
       HavalandApp.renderKontak();
+      HavalandApp.renderKPIs();
+      HavalandApp.renderMiniChart();
+      HavalandApp.renderExpenseAllocations();
       HavalandApp.filterTransaksi();
-      HavalandApp.renderKegiatan();
+      HavalandApp.renderKegiatan(HavalandApp.currentKegiatanFilter || "semua");
+      HavalandApp.renderBerandaHighlights();
       HavalandApp.renderAspirasi();
       HavalandApp.updateCekIuranDetail();
     }
@@ -2997,6 +4274,11 @@ const HavalandSettings = {
     const switchEl = document.getElementById("switch-lite-mode");
     if (switchEl) {
       switchEl.classList.toggle("active", this.liteMode);
+      switchEl.setAttribute("aria-checked", this.liteMode ? "true" : "false");
+    }
+
+    if (typeof HavalandApp !== "undefined" && typeof HavalandApp.updateScroll3D === "function") {
+      HavalandApp.updateScroll3D();
     }
 
     if (notify) {
@@ -3018,17 +4300,19 @@ const HavalandSettings = {
 
   updateThemeLabel() {
     const themeLabels = {
-      light: "Mode Terang ☀️",
-      dark: "Mode Gelap (Modern) 🌙",
-      amoled: "Mode Gelap AMOLED 🖤"
+      light: "Mode Terang",
+      dark: "Mode Gelap",
+      amoled: "Mode Gelap AMOLED"
     };
     const lbl = document.getElementById("settings-theme-label");
     if (lbl) {
-      lbl.textContent = themeLabels[HavalandApp.currentTheme] || "Mode Gelap (Modern) 🌙";
+      lbl.textContent = themeLabels[HavalandApp.currentTheme] || "Mode Terang";
     }
 
     document.querySelectorAll(".theme-mode-btn").forEach(btn => {
-      btn.classList.toggle("active", btn.getAttribute("data-theme-mode") === HavalandApp.currentTheme);
+      const isMatch = btn.getAttribute("data-theme-mode") === HavalandApp.currentTheme;
+      btn.classList.toggle("active", isMatch);
+      btn.setAttribute("aria-pressed", isMatch ? "true" : "false");
     });
   },
 
@@ -3070,7 +4354,7 @@ const HavalandSettings = {
             <div style="font-weight: 700; color: var(--text-primary); margin-bottom: 2px;">Fitur Khusus Administrator / Pengurus RT</div>
             <div style="margin-bottom: 0.6rem; line-height: 1.4;">Pengaturan cadangan (backup), pemulihan data (restore), dan penunjukan folder otomatis hanya dapat diakses oleh Admin RT / Bendahara demi keamanan data warga.</div>
             <button type="button" class="btn btn-secondary btn-sm" onclick="HavalandAuth.openLoginModal('admin')" style="font-size: 0.75rem;">
-              🔐 Masuk Sebagai Admin RT (Pak RT / Bendahara)
+              Masuk Sebagai Admin RT (Pak RT / Bendahara)
             </button>
           </div>
         </div>
@@ -3083,7 +4367,7 @@ const HavalandSettings = {
       <div style="display: flex; flex-direction: column; gap: 0.85rem;">
         <div style="display: flex; align-items: center; justify-content: space-between; background: rgba(16, 185, 129, 0.1); border: 1px solid var(--accent); padding: 0.6rem 0.85rem; border-radius: var(--radius-md);">
           <div style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.82rem; font-weight: 700; color: var(--primary);">
-            <span>🛡️ Akses Terverifikasi:</span>
+            <span>Akses Terverifikasi:</span>
             <span>${HavalandAuth.getCurrentUser()?.nama} (${HavalandAuth.getCurrentUser()?.role})</span>
           </div>
           <span class="badge badge-success" style="font-size: 0.7rem;">Akses Penuh</span>
@@ -3091,8 +4375,8 @@ const HavalandSettings = {
 
         <!-- Tombol Manajemen Akun Warga & Akses -->
         <button type="button" class="btn btn-outline-primary btn-sm" onclick="HavalandApp.closeModal('modal-pengaturan'); HavalandUserManagement.openModal();" style="justify-content: center; width: 100%; padding: 0.5rem 0.85rem; font-weight: 600;">
-          <svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
-          👥 Buka Manajemen Akun & Hak Akses Warga
+          <svg class="w-4 h-4 mr-1.5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+          Buka Manajemen Akun & Hak Akses Warga
         </button>
 
         <!-- Tombol Backup Manual & Restore -->
@@ -3111,7 +4395,7 @@ const HavalandSettings = {
         <div class="card" style="background: var(--bg-subtle); padding: 0.85rem; border-radius: var(--radius-md); border: 1px solid var(--surface-border);">
           <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
             <div>
-              <div style="font-size: 0.82rem; font-weight: 700; color: var(--text-primary);">📁 Lokasi Folder Penyimpanan Cadangan:</div>
+              <div style="font-size: 0.82rem; font-weight: 700; color: var(--text-primary);">Lokasi Folder Penyimpanan Cadangan:</div>
               <div style="font-size: 0.75rem; color: var(--text-muted); word-break: break-all;" id="backup-folder-display">${folder}</div>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" onclick="HavalandBackup.selectFolder()" style="font-size: 0.72rem; padding: 3px 8px; flex-shrink: 0;">
@@ -3163,7 +4447,8 @@ const HavalandBackup = {
       warga: HavalandData.warga,
       aspirasi: HavalandData.aspirasi,
       usulanIde: HavalandData.usulanIde,
-      kasSummary: HavalandData.kasSummary
+      kasSummary: HavalandData.kasSummary,
+      slides: (typeof HavalandSlider !== "undefined" && Array.isArray(HavalandSlider.slides)) ? HavalandSlider.slides : []
     };
 
     const jsonString = JSON.stringify(payload, null, 2);
@@ -3178,9 +4463,21 @@ const HavalandBackup = {
     link.click();
     document.body.removeChild(link);
 
-    // Save as latest snapshot
-    localStorage.setItem("havaland_latest_snapshot", jsonString);
-    localStorage.setItem("havaland_last_snapshot_time", new Date().toLocaleString("id-ID"));
+    // Save as latest snapshot (aman terhadap batas kuota localStorage jika ada banyak gambar base64)
+    try {
+      localStorage.setItem("havaland_latest_snapshot", jsonString);
+      localStorage.setItem("havaland_last_snapshot_time", new Date().toLocaleString("id-ID"));
+    } catch (e) {
+      console.warn("Snapshot JSON penuh di localStorage, menyimpan versi ringkas:", e);
+      try {
+        const compactPayload = {
+          ...payload,
+          slides: payload.slides.filter(s => s && !String(s.url || "").startsWith("data:image/"))
+        };
+        localStorage.setItem("havaland_latest_snapshot", JSON.stringify(compactPayload));
+        localStorage.setItem("havaland_last_snapshot_time", new Date().toLocaleString("id-ID"));
+      } catch (e2) {}
+    }
     if (typeof HavalandSettings !== "undefined") {
       HavalandSettings.renderBackupSection();
     }
@@ -3222,12 +4519,13 @@ const HavalandBackup = {
         const dataSrc = parsed.data ? parsed.data : parsed;
 
         if (dataSrc.transaksi && Array.isArray(dataSrc.transaksi)) {
-          HavalandData.transaksi = dataSrc.transaksi;
-          HavalandUtils.saveStorage("custom_transaksi", dataSrc.transaksi);
+          HavalandData.transaksi = dataSrc.transaksi.map(t => HavalandApp.normalizeTransaksi(t));
+          HavalandApp.sortTransaksiList();
+          HavalandUtils.saveStorage("custom_transaksi_v2", HavalandData.transaksi);
         }
         if (dataSrc.kegiatan && Array.isArray(dataSrc.kegiatan)) {
           HavalandData.kegiatan = dataSrc.kegiatan;
-          HavalandUtils.saveStorage("custom_kegiatan", dataSrc.kegiatan);
+          HavalandUtils.saveStorage("custom_kegiatan_v2", dataSrc.kegiatan);
         }
         if (dataSrc.usulanIde && Array.isArray(dataSrc.usulanIde)) {
           HavalandData.usulanIde = dataSrc.usulanIde;
@@ -3239,6 +4537,19 @@ const HavalandBackup = {
         if (dataSrc.aspirasi && Array.isArray(dataSrc.aspirasi)) {
           HavalandData.aspirasi = dataSrc.aspirasi;
           HavalandUtils.saveStorage("custom_aspirasi", dataSrc.aspirasi);
+        }
+        if (dataSrc.slides && Array.isArray(dataSrc.slides) && typeof HavalandSlider !== "undefined") {
+          HavalandSlider.slides = HavalandSlider.normalizeSlideList(dataSrc.slides);
+          HavalandSlider.slides.forEach((s) => {
+            if (HavalandSlider.isCustomSlide(s)) {
+              HavalandSlider.markSlideUnsynced(s.id, true);
+            }
+          });
+          HavalandSlider.saveSlides();
+          HavalandSlider.render();
+          if (typeof HavalandSlider.flushUnsyncedSlides === "function") {
+            HavalandSlider.flushUnsyncedSlides();
+          }
         }
 
         // Re-render semua antarmuka
@@ -3321,11 +4632,23 @@ const HavalandBackup = {
       transaksi: HavalandData.transaksi,
       kegiatan: HavalandData.kegiatan,
       usulanIde: HavalandData.usulanIde,
-      kasSummary: HavalandData.kasSummary
+      kasSummary: HavalandData.kasSummary,
+      slides: (typeof HavalandSlider !== "undefined" && Array.isArray(HavalandSlider.slides)) ? HavalandSlider.slides : []
     };
 
-    localStorage.setItem("havaland_latest_snapshot", JSON.stringify(payload));
-    localStorage.setItem("havaland_last_snapshot_time", new Date().toLocaleString("id-ID"));
+    try {
+      localStorage.setItem("havaland_latest_snapshot", JSON.stringify(payload));
+      localStorage.setItem("havaland_last_snapshot_time", new Date().toLocaleString("id-ID"));
+    } catch (e) {
+      try {
+        const compactPayload = {
+          ...payload,
+          slides: payload.slides.filter(s => s && !String(s.url || "").startsWith("data:image/"))
+        };
+        localStorage.setItem("havaland_latest_snapshot", JSON.stringify(compactPayload));
+        localStorage.setItem("havaland_last_snapshot_time", new Date().toLocaleString("id-ID"));
+      } catch (e2) {}
+    }
     console.log("Auto-snapshot data Havaland berhasil disimpan.");
   },
 
@@ -3345,14 +4668,37 @@ const HavalandBackup = {
 
     try {
       const parsed = JSON.parse(snap);
-      if (parsed.transaksi) HavalandData.transaksi = parsed.transaksi;
-      if (parsed.kegiatan) HavalandData.kegiatan = parsed.kegiatan;
+      if (parsed.transaksi) {
+        HavalandData.transaksi = parsed.transaksi.map(t => HavalandApp.normalizeTransaksi(t));
+        HavalandApp.sortTransaksiList();
+        HavalandUtils.saveStorage("custom_transaksi_v2", HavalandData.transaksi);
+      }
+      if (parsed.kegiatan) {
+        HavalandData.kegiatan = parsed.kegiatan;
+        HavalandUtils.saveStorage("custom_kegiatan_v2", parsed.kegiatan);
+      }
       if (parsed.usulanIde) HavalandData.usulanIde = parsed.usulanIde;
+      if (Array.isArray(parsed.slides) && typeof HavalandSlider !== "undefined") {
+        HavalandSlider.slides = HavalandSlider.normalizeSlideList(parsed.slides);
+        HavalandSlider.slides.forEach((s) => {
+          if (HavalandSlider.isCustomSlide(s)) {
+            HavalandSlider.markSlideUnsynced(s.id, true);
+          }
+        });
+        HavalandSlider.saveSlides();
+        HavalandSlider.render();
+        if (typeof HavalandSlider.flushUnsyncedSlides === "function") {
+          HavalandSlider.flushUnsyncedSlides();
+        }
+      }
 
       HavalandApp.recalculateSummary();
       HavalandApp.renderKPIs();
+      HavalandApp.renderMiniChart();
+      HavalandApp.renderExpenseAllocations();
       HavalandApp.renderTransaksi();
       HavalandApp.renderKegiatan("semua");
+      HavalandApp.renderBerandaHighlights();
       HavalandProposals.renderSlider();
 
       HavalandUtils.showToast("Dipulihkan", "Data berhasil dikembalikan dari snapshot terakhir!", "success");
@@ -3363,7 +4709,7 @@ const HavalandBackup = {
 };
 
 // =============================================================================
-// MODUL 4: KOTAK SUARA & USULAN IDE WARGA (SLIDER DI BERANDA)
+// MODUL 4: SLIDER LAPORAN & ASPIRASI FASILITAS (TERHUBUNG PENUH DENGAN #KONTAK)
 // =============================================================================
 const HavalandProposals = {
   init() {
@@ -3372,32 +4718,48 @@ const HavalandProposals = {
 
   renderSlider() {
     const track = document.getElementById("ideas-track");
+    const list = (typeof HavalandData !== "undefined" && Array.isArray(HavalandData.aspirasi))
+      ? HavalandData.aspirasi
+      : [];
+
+    const countBadge = document.getElementById("beranda-aspirasi-count-badge");
+    if (countBadge) countBadge.textContent = `${list.length} Laporan`;
+
     if (!track) return;
 
-    const list = HavalandData.usulanIde || [];
     if (list.length === 0) {
-      track.innerHTML = `<div style="padding: 1.5rem; color: var(--text-muted); font-size: 0.85rem;">Belum ada usulan ide warga yang terdaftar. Jadilah yang pertama mengajukan ide!</div>`;
+      track.innerHTML = `<div style="padding: 1.5rem; color: var(--text-muted); font-size: 0.85rem;">Belum ada laporan atau aspirasi fasilitas yang terdaftar. Klik Kirim Laporan Baru untuk menyampaikan laporan fasilitas umum!</div>`;
       return;
     }
 
-    const votedIds = JSON.parse(localStorage.getItem("havaland_voted_ideas") || "[]");
+    const esc = HavalandUtils.escapeHtml.bind(HavalandUtils);
+    const canAdmin = typeof HavalandAuth !== "undefined" && HavalandAuth.isAdmin();
+    const canPengurus = typeof HavalandAuth !== "undefined" && (canAdmin || HavalandAuth.isPengurus());
 
     let html = "";
-    list.forEach(item => {
-      const hasVoted = votedIds.includes(item.id);
-      let statusBadgeClass = "badge-info";
-      if (item.status === "Disetujui") statusBadgeClass = "badge-success";
-      if (item.status === "Masuk Anggaran") statusBadgeClass = "badge-warning";
+    list.forEach(a => {
+      let badgeStatus = "badge-warning";
+      if (a.status === "Selesai") badgeStatus = "badge-success";
+      else if (a.status === "Diproses") badgeStatus = "badge-info";
+
+      const safeIdAttr = esc(a.id);
+      const tanggapanText = a.tanggapan || "Laporan telah diterima sistem dan sedang dipantau pengurus RT.";
 
       html += `
         <div class="idea-card">
           <div>
             <div class="idea-top">
-              <span class="badge" style="background: var(--bg-subtle); color: var(--primary); font-size: 0.72rem;">${item.kategori}</span>
-              <span class="badge ${statusBadgeClass}" style="font-size: 0.7rem;">${item.status}</span>
+              <span class="badge ${badgeStatus}" style="font-size: 0.7rem;">${esc(a.status || "Diproses")}</span>
+              <span class="badge badge-purple" style="font-size: 0.72rem;">${esc(a.kategori)}</span>
             </div>
-            <h4 class="idea-title">${item.judul}</h4>
-            <p class="idea-desc">${item.deskripsi}</p>
+            <div class="aspirasi-meta-row">
+              <span style="color: var(--text-muted);">${HavalandUtils.formatTanggalSingkat(a.tanggal)}</span>
+              <span style="font-weight: 700; color: var(--danger);">Urgensi: ${esc(a.urgensi || "Sedang")}</span>
+            </div>
+            <h4 class="idea-title">${esc(a.judul)}</h4>
+            <div class="aspirasi-response-box">
+              <strong>Tanggapan Pengurus RT:</strong> ${esc(tanggapanText)}
+            </div>
           </div>
 
           <div>
@@ -3406,23 +4768,26 @@ const HavalandProposals = {
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
               </div>
               <div style="flex: 1;">
-                <div>Pengusul: <strong>${item.pengusul}</strong> (${item.blok})</div>
-                <div style="font-size: 0.7rem; color: var(--text-muted);">${HavalandUtils.formatTanggalSingkat(item.tanggal)}</div>
+                <div>Oleh: <strong>${esc(a.pelapor)}</strong></div>
               </div>
             </div>
 
             <div class="idea-footer">
-              <button type="button" class="btn-vote ${hasVoted ? 'voted' : ''}" onclick="HavalandProposals.vote('${item.id}')" title="Beri dukungan untuk usulan ini">
-                <span>👍</span>
-                <span>${hasVoted ? 'Didukung' : 'Dukung'}</span>
-                <strong>(${item.dukungan || 0})</strong>
+              <button type="button" class="btn btn-sm" style="font-size: 0.72rem; color: var(--primary); background: transparent; padding: 0;" onclick="HavalandProposals.shareIdeaWA('${safeIdAttr}')">
+                Bagikan WA
               </button>
-              <div style="display: flex; gap: 4px; align-items: center;">
-                <button type="button" class="btn btn-sm" style="font-size: 0.72rem; color: var(--primary); background: transparent; padding: 0;" onclick="HavalandProposals.shareIdeaWA('${item.id}')">
-                  Bagikan WA →
+              <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                ${canPengurus ? `
+                <button type="button" class="btn btn-secondary btn-sm" style="padding: 1px 7px; font-size: 0.7rem; height: 24px;" onclick="HavalandApp.openEditAspirasiModal('${safeIdAttr}')" title="Edit / Tanggapi Laporan">
+                  Edit & Tanggapi
                 </button>
-                ${(typeof HavalandAuth !== 'undefined' && HavalandAuth.isAdmin()) ? `
-                <button type="button" class="btn btn-sm" style="font-size: 0.7rem; color: var(--danger); background: transparent; border: 1px solid rgba(239, 68, 68, 0.25); padding: 1px 6px; margin-left: 4px;" onclick="HavalandProposals.hapusIde('${item.id}')" title="Hapus Usulan (Admin RT)">
+                ` : `
+                <button type="button" class="btn btn-sm" style="font-size: 0.72rem; color: var(--text-muted); background: transparent; padding: 0;" onclick="HavalandApp.navigate('kontak')">
+                  Detail
+                </button>
+                `}
+                ${canAdmin ? `
+                <button type="button" class="btn btn-sm" style="font-size: 0.7rem; color: var(--danger); background: transparent; border: 1px solid rgba(239, 68, 68, 0.25); padding: 1px 6px; height: 24px;" onclick="HavalandApp.hapusAspirasi('${safeIdAttr}')" title="Hapus Aspirasi (Admin RT)">
                   Hapus
                 </button>
                 ` : ''}
@@ -3442,80 +4807,17 @@ const HavalandProposals = {
     track.scrollBy({ left: direction * 350, behavior: "smooth" });
   },
 
-  vote(ideaId) {
-    if (!HavalandAuth.isLoggedIn()) {
-      HavalandUtils.showToast(
-        "Akses Masuk Diperlukan",
-        "Anda dalam Mode Tamu (Hanya Lihat). Silakan masuk akun warga terlebih dahulu untuk memberikan dukungan usulan ide.",
-        "info"
-      );
-      HavalandAuth.openLoginModal();
-      return;
-    }
-
-    const votedIds = JSON.parse(localStorage.getItem("havaland_voted_ideas") || "[]");
-    const item = HavalandData.usulanIde.find(u => u.id === ideaId);
+  shareIdeaWA(aspId) {
+    const item = (HavalandData.aspirasi || []).find(a => a.id === aspId);
     if (!item) return;
-
-    if (votedIds.includes(ideaId)) {
-      // Batal vote
-      item.dukungan = Math.max(0, (item.dukungan || 1) - 1);
-      const idx = votedIds.indexOf(ideaId);
-      votedIds.splice(idx, 1);
-      localStorage.setItem("havaland_voted_ideas", JSON.stringify(votedIds));
-      HavalandUtils.showToast("Dukungan Dibatalkan", `Dukungan untuk '${item.judul}' dibatalkan.`, "info");
-    } else {
-      // Tambah vote
-      item.dukungan = (item.dukungan || 0) + 1;
-      votedIds.push(ideaId);
-      localStorage.setItem("havaland_voted_ideas", JSON.stringify(votedIds));
-      HavalandUtils.showToast("Terima Kasih", `Dukungan Anda untuk '${item.judul}' berhasil dicatat!`, "success");
-    }
-
-    HavalandUtils.saveStorage("custom_usulan", HavalandData.usulanIde);
-    this.renderSlider();
-  },
-
-  hapusIde(ideaId) {
-    if (!HavalandAuth.isAdmin()) {
-      HavalandUtils.showToast("Akses Ditolak", "Hanya Administrator RT yang dapat menghapus usulan ide warga.", "error");
-      return;
-    }
-    const user = HavalandAuth.getCurrentUser();
-    if (!confirm(`Hapus usulan ide warga ini? Tindakan ini akan dicatat atas nama ${user.nama}.`)) return;
-
-    HavalandData.usulanIde = HavalandData.usulanIde.filter(u => u.id !== ideaId);
-    HavalandUtils.saveStorage("custom_usulan", HavalandData.usulanIde);
-    this.renderSlider();
-    if (typeof HavalandBackup !== "undefined") HavalandBackup.autoSnapshot();
-    HavalandUtils.showToast("Usulan Dihapus", `Usulan ide berhasil dihapus oleh ${user.nama}.`, "info");
-  },
-
-  shareIdeaWA(ideaId) {
-    const item = HavalandData.usulanIde.find(u => u.id === ideaId);
-    if (!item) return;
-    const pesan = `*USULAN IDE WARGA HAVALAND*%0A%0A*Judul:* ${item.judul}%0A*Kategori:* ${item.kategori}%0A*Pengusul:* ${item.pengusul} (${item.blok})%0A*Status:* ${item.status}%0A%0A"${item.deskripsi}"%0A%0AMari berikan dukungan di portal warga Havaland! 🏡🌿`;
+    const pesan = `*LAPORAN & ASPIRASI FASILITAS HAVALAND*%0A%0A*Laporan:* ${encodeURIComponent(item.judul)}%0A*Kategori:* ${encodeURIComponent(item.kategori)}%0A*Pelapor:* ${encodeURIComponent(item.pelapor)}%0A*Urgensi:* ${encodeURIComponent(item.urgensi || "Sedang")}%0A*Status:* ${encodeURIComponent(item.status || "Diproses")}%0A%0A*Tanggapan Pengurus:* ${encodeURIComponent(item.tanggapan || "-")}`;
     window.open(`https://api.whatsapp.com/send?text=${pesan}`, "_blank");
   },
 
   openTambahModal() {
-    if (!HavalandAuth.isLoggedIn()) {
-      HavalandUtils.showToast(
-        "Akses Masuk Diperlukan",
-        "Anda dalam Mode Tamu (Hanya Lihat). Silakan masuk akun warga terlebih dahulu untuk mengajukan usulan ide.",
-        "info"
-      );
-      HavalandAuth.openLoginModal();
-      return;
+    if (typeof HavalandApp !== "undefined" && HavalandApp.openAspirasiModal) {
+      HavalandApp.openAspirasiModal();
     }
-
-    const user = HavalandAuth.getCurrentUser();
-    const nameEl = document.getElementById("usulan-pengusul-name");
-    const blokEl = document.getElementById("usulan-pengusul-blok");
-    if (nameEl) nameEl.textContent = user.nama;
-    if (blokEl) blokEl.textContent = `Blok ${user.blok || "Havaland"}`;
-
-    HavalandApp.openModal("modal-tambah-usulan");
   },
 
   handleSubmit(event) {
@@ -3538,21 +4840,19 @@ const HavalandProposals = {
     }
 
     const newIdea = {
-      id: `IDE-${Date.now().toString().slice(-4)}`,
+      id: `IDE-${Date.now().toString().slice(-6)}`,
       judul: judul,
       kategori: kategori,
-      deskripsi: `${deskripsi} (Manfaat: ${manfaat})`,
+      deskripsi: manfaat ? `${deskripsi} (Manfaat: ${manfaat})` : deskripsi,
       pengusul: user.nama,
       blok: user.blok || "Warga",
-      tanggal: new Date().toISOString().slice(0, 10),
+      tanggal: (typeof HavalandApp !== "undefined" && HavalandApp.getLocalTodayISO) ? HavalandApp.getLocalTodayISO() : new Date().toISOString().slice(0, 10),
       dukungan: 1,
       status: "Dalam Diskusi"
     };
 
     HavalandData.usulanIde.unshift(newIdea);
-    const saved = HavalandUtils.loadStorage("custom_usulan", []);
-    saved.unshift(newIdea);
-    HavalandUtils.saveStorage("custom_usulan", saved);
+    HavalandUtils.saveStorage("custom_usulan", HavalandData.usulanIde);
 
     this.renderSlider();
     HavalandApp.closeModal("modal-tambah-usulan");
@@ -3567,6 +4867,11 @@ const HavalandProposals = {
       `Gagasan '${judul}' dari ${user.nama} berhasil dicatat dan masuk ke kotak suara warga!`,
       "success"
     );
+
+    if (typeof HavalandApp !== "undefined") {
+      HavalandApp.syncCloudMutation("/api/usulan", "POST", newIdea)
+        .then(res => { if (res && (res.unauthorized || res.error)) HavalandApp.fetchCloudData(false); });
+    }
   }
 };
 
@@ -3586,7 +4891,7 @@ const HavalandUserManagement = {
     this.render();
 
     try {
-      const token = HavalandAuth.serverToken || (HavalandAuth.currentSession ? HavalandAuth.currentSession.token : null);
+      const token = HavalandAuth.getToken();
       if (token) {
         const res = await fetch("/api/users", {
           headers: { "Authorization": `Bearer ${token}` }
@@ -3609,7 +4914,7 @@ const HavalandUserManagement = {
     const local = localStorage.getItem("havaland_custom_users");
     let customUsers = [];
     if (local) {
-      try { customUsers = JSON.parse(local); } catch (e) {}
+      try { customUsers = JSON.parse(local); } catch (e) { }
     }
 
     const defaultAdmin = {
@@ -3641,6 +4946,9 @@ const HavalandUserManagement = {
     this.populateWargaDropdown();
     const form = document.getElementById("form-tambah-akun");
     if (form) form.reset();
+    if (typeof HavalandAuth !== "undefined" && HavalandAuth.resetPasswordField) {
+      HavalandAuth.resetPasswordField("akun-password");
+    }
     const err = document.getElementById("tambah-akun-error-msg");
     if (err) err.style.display = "none";
     HavalandApp.openModal("modal-tambah-akun");
@@ -3653,10 +4961,11 @@ const HavalandUserManagement = {
     let optionsHtml = '<option value="">-- Pilih Warga dari Direktori (Otomatis Isi) --</option>';
     if (HavalandData && HavalandData.warga) {
       HavalandData.warga.forEach(w => {
-        optionsHtml += `<option value="${w.id}" data-nama="${HavalandUtils.escapeHtml(w.nama_kk)}" data-blok="${HavalandUtils.escapeHtml(w.blok)}">${HavalandUtils.escapeHtml(w.nama_kk)} (Blok ${HavalandUtils.escapeHtml(w.blok)})</option>`;
+        const nama = w.namaKK || w.nama_kk || "";
+        optionsHtml += `<option value="${w.id}" data-nama="${HavalandUtils.escapeHtml(nama)}" data-blok="${HavalandUtils.escapeHtml(w.blok)}">${HavalandUtils.escapeHtml(nama)} (Blok ${HavalandUtils.escapeHtml(w.blok)})</option>`;
       });
     }
-    optionsHtml += '<option value="manual">+ Input Manual (Warga Lain / Baru)</option>';
+    optionsHtml += '<option value="manual">Input Manual (Warga Lain / Baru)</option>';
     sel.innerHTML = optionsHtml;
   },
 
@@ -3716,7 +5025,7 @@ const HavalandUserManagement = {
 
     let createdOnServer = false;
     try {
-      const token = HavalandAuth.serverToken || (HavalandAuth.currentSession ? HavalandAuth.currentSession.token : null);
+      const token = HavalandAuth.getToken();
       if (token) {
         const res = await fetch("/api/users", {
           method: "POST",
@@ -3746,7 +5055,7 @@ const HavalandUserManagement = {
     const local = localStorage.getItem("havaland_custom_users");
     let customUsers = [];
     if (local) {
-      try { customUsers = JSON.parse(local); } catch (err) {}
+      try { customUsers = JSON.parse(local); } catch (err) { }
     }
 
     if (username === "admin" || customUsers.some(u => u.username === username)) {
@@ -3788,7 +5097,7 @@ const HavalandUserManagement = {
     }
 
     try {
-      const token = HavalandAuth.serverToken || (HavalandAuth.currentSession ? HavalandAuth.currentSession.token : null);
+      const token = HavalandAuth.getToken();
       if (token) {
         await fetch("/api/users", {
           method: "DELETE",
@@ -3810,7 +5119,7 @@ const HavalandUserManagement = {
         let customUsers = JSON.parse(local);
         customUsers = customUsers.filter(u => u.id !== userId && u.username !== username);
         localStorage.setItem("havaland_custom_users", JSON.stringify(customUsers));
-      } catch (err) {}
+      } catch (err) { }
     }
 
     HavalandUtils.showToast("Akun Dihapus", `Akun "${username}" telah berhasil dihapus dari sistem.`, "info");
@@ -3836,26 +5145,22 @@ const HavalandUserManagement = {
     this.users.forEach(u => {
       const isPrimaryAdmin = (u.username === "admin");
       let roleBadgeClass = "badge-secondary";
-      let roleIcon = "👤";
       if (u.role === "Administrator RT" || u.role === "Admin RT") {
         roleBadgeClass = "badge-danger";
-        roleIcon = "👑";
       } else if (u.role === "Bendahara RT") {
         roleBadgeClass = "badge-warning";
-        roleIcon = "💰";
       } else if (u.role === "Pengurus RT") {
         roleBadgeClass = "badge-info";
-        roleIcon = "📋";
       } else if (u.role === "Warga Tetap") {
         roleBadgeClass = "badge-success";
-        roleIcon = "👤";
       }
+      const initial = (u.nama || "W").trim().charAt(0).toUpperCase();
 
       html += `
         <div class="card" style="padding: 0.85rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; border: 1px solid var(--surface-border); border-radius: var(--radius-md);">
           <div style="display: flex; align-items: center; gap: 0.85rem; min-width: 0;">
-            <div style="width: 40px; height: 40px; border-radius: 50%; background: ${isPrimaryAdmin ? 'rgba(16, 185, 129, 0.15)' : 'var(--bg-subtle)'}; display: flex; align-items: center; justify-content: center; font-size: 1.2rem; flex-shrink: 0;">
-              ${roleIcon}
+            <div style="width: 40px; height: 40px; border-radius: 50%; background: ${isPrimaryAdmin ? 'var(--primary-subtle)' : 'var(--bg-subtle)'}; color: ${isPrimaryAdmin ? 'var(--primary)' : 'var(--text-secondary)'}; font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: 1rem; flex-shrink: 0;">
+              ${HavalandUtils.escapeHtml(initial)}
             </div>
             <div style="min-width: 0;">
               <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
@@ -3900,11 +5205,21 @@ const HavalandSlider = {
   autoplayInterval: null,
   autoplayDuration: 5000,
   isPaused: false,
+  controlsVisible: true,
+  controlsHideTimer: null,
+  controlsHideDelay: 2800,
   activeSourceTab: "gmap",
   selectedLibraryIndex: -1,
   lightboxCurrentIndex: 0,
   touchStartX: 0,
   touchEndX: 0,
+
+  stripEmojis(text) {
+    return String(text || "")
+      .replace(/[\p{Extended_Pictographic}\u2600-\u27BF\uFE0F]/gu, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+  },
 
   init() {
     this.loadSlides();
@@ -3914,13 +5229,229 @@ const HavalandSlider = {
     this.updateAdminUI();
   },
 
+  showControls(autoHideAfter = true) {
+    this.controlsVisible = true;
+    const box = document.getElementById("havaland-slider-box");
+    if (box && box.classList) {
+      box.classList.remove("controls-auto-hidden");
+    }
+    if (this.controlsHideTimer && typeof clearTimeout !== "undefined") {
+      clearTimeout(this.controlsHideTimer);
+      this.controlsHideTimer = null;
+    }
+    if (autoHideAfter && !this.isPaused && typeof setTimeout !== "undefined") {
+      this.controlsHideTimer = setTimeout(() => {
+        this.hideControls();
+      }, this.controlsHideDelay);
+    }
+  },
+
+  hideControls() {
+    if (this.isPaused) return;
+    this.controlsVisible = false;
+    const box = document.getElementById("havaland-slider-box");
+    if (box && box.classList) {
+      box.classList.add("controls-auto-hidden");
+    }
+    if (this.controlsHideTimer && typeof clearTimeout !== "undefined") {
+      clearTimeout(this.controlsHideTimer);
+      this.controlsHideTimer = null;
+    }
+  },
+
+  handleSlideClick(index, event) {
+    if (event && event.target && event.target.closest && event.target.closest("button")) {
+      return;
+    }
+    if (!this.controlsVisible) {
+      this.showControls(true);
+      return;
+    }
+    this.openLightbox(index);
+  },
+
+  normalizeSlideUrl(url, slideId = "", title = "") {
+    const raw = String(url || "").trim();
+    if (!raw) return "assets/maps/gmap-p2.jpg";
+
+    const isExpiredGmap = raw.includes("lh3.googleusercontent.com/grass-cs/");
+    const isOldFallback = raw.includes("images.unsplash.com/photo-1570129477492");
+    if (!isExpiredGmap && !isOldFallback) return raw;
+
+    if (typeof HavalandData !== "undefined" && Array.isArray(HavalandData.defaultSlides)) {
+      const seedMatch = HavalandData.defaultSlides.find(d => d.id === slideId);
+      if (seedMatch && seedMatch.url) return seedMatch.url;
+    }
+
+    const legacyHashMap = {
+      ACvplmOOOe0: "assets/maps/gmap-p1.jpg",
+      ACvplmOEGaH: "assets/maps/gmap-p2.jpg",
+      ACvplmMHVrn: "assets/maps/gmap-p3.jpg",
+      ACvplmNUfMR: "assets/maps/gmap-p4.jpg",
+      ACvplmNCKqH: "assets/maps/gmap-p13.jpg",
+      ACvplmM4Bo: "assets/maps/gmap-p5.jpg",
+      ACvplmO_vVc: "assets/maps/gmap-p6.jpg",
+      ACvplmOmZKl: "assets/maps/gmap-p7.jpg",
+      ACvplmOFyFY: "assets/maps/gmap-p8.jpg",
+      ACvplmNqtTY: "assets/maps/gmap-p9.jpg",
+      ACvplmOTVeo: "assets/maps/gmap-p10.jpg",
+      ACvplmMw24k: "assets/maps/gmap-p11.jpg",
+      ACvplmMwRiY: "assets/maps/gmap-p12.jpg",
+      ACvplmPlqHr: "assets/maps/gmap-p14.jpg",
+      ACvplmMTu9R: "assets/maps/gmap-p15.jpg",
+      ACvplmO0llC: "assets/maps/gmap-p16.jpg",
+      ACvplmN_Fu0: "assets/maps/gmap-p17.jpg",
+      ACvplmP: "assets/maps/gmap-p18.jpg",
+      ACvplmP1sNv: "assets/maps/gmap-p19.jpg",
+      ACvplmPGkOT: "assets/maps/gmap-p20.jpg"
+    };
+    const prefixes = Object.keys(legacyHashMap).sort((a, b) => b.length - a.length);
+    for (const prefix of prefixes) {
+      if (raw.includes(prefix)) return legacyHashMap[prefix];
+    }
+
+    const lt = String(title || "").toLowerCase();
+    if (lt.includes("penghijauan") || lt.includes("tanaman")) return "assets/maps/gmap-p15.jpg";
+    if (lt.includes("boulevard") || lt.includes("gerbang")) return "assets/maps/gmap-p10.jpg";
+    if (lt.includes("malam") || lt.includes("penerangan")) return "assets/maps/gmap-p3.jpg";
+    if (lt.includes("gunung") || lt.includes("panorama") || lt.includes("sore")) return "assets/maps/gmap-p13.jpg";
+    if (lt.includes("hunian") || lt.includes("rumah") || lt.includes("tipe")) return "assets/maps/gmap-p18.jpg";
+
+    return "assets/maps/gmap-p2.jpg";
+  },
+
+  normalizeSlideList(list) {
+    if (!Array.isArray(list)) return [];
+    return list.map(s => {
+      const nextUrl = this.normalizeSlideUrl(s.url, s.id, s.title);
+      const nextFull = this.normalizeSlideUrl(s.fullUrl || s.url, s.id, s.title);
+      return { ...s, url: nextUrl, fullUrl: nextFull };
+    });
+  },
+
+  isCustomSlide(slide) {
+    if (!slide || !slide.id) return false;
+    const idStr = String(slide.id);
+    const urlStr = String(slide.url || "");
+    return (
+      idStr.startsWith("slide-custom-") ||
+      slide.source === "Upload Admin" ||
+      slide.source === "Link Online" ||
+      urlStr.startsWith("data:image/")
+    );
+  },
+
+  getUnsyncedSlideIds() {
+    try {
+      if (typeof localStorage === "undefined") return [];
+      const raw = localStorage.getItem("havaland_unsynced_slide_ids");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch (e) {
+      return [];
+    }
+  },
+
+  markSlideUnsynced(slideId, isUnsynced = true) {
+    if (!slideId) return;
+    try {
+      if (typeof localStorage === "undefined") return;
+      const idStr = String(slideId);
+      const current = this.getUnsyncedSlideIds();
+      const next = isUnsynced
+        ? (current.includes(idStr) ? current : [...current, idStr])
+        : current.filter((id) => id !== idStr);
+      localStorage.setItem("havaland_unsynced_slide_ids", JSON.stringify(next));
+    } catch (e) {
+      console.warn("Gagal memperbarui antrean sinkronisasi slide:", e);
+    }
+  },
+
+  async _syncPreservedSlides(preservedSlides) {
+    if (this._syncingPreservedSlides || !Array.isArray(preservedSlides) || preservedSlides.length === 0) return;
+    if (typeof HavalandAuth === "undefined" || !HavalandAuth.isAdmin() || !HavalandAuth.getToken()) return;
+    if (typeof HavalandApp === "undefined" || typeof HavalandApp.syncCloudMutation !== "function") return;
+
+    this._syncingPreservedSlides = true;
+    try {
+      for (const slide of preservedSlides) {
+        try {
+          const res = await HavalandApp.syncCloudMutation("/api/slides", "POST", slide);
+          if (res && res.ok) {
+            this.markSlideUnsynced(slide.id, false);
+          }
+        } catch (err) {
+          console.warn("Gagal unggah ulang slide lokal ke cloud:", slide && slide.id, err);
+        }
+      }
+    } finally {
+      this._syncingPreservedSlides = false;
+    }
+  },
+
+  flushUnsyncedSlides() {
+    const unsyncedIds = this.getUnsyncedSlideIds();
+    if (!unsyncedIds.length || !Array.isArray(this.slides)) return;
+    const unsyncedSet = new Set(unsyncedIds);
+    const pendingSlides = this.slides.filter((s) => s && s.id && unsyncedSet.has(String(s.id)));
+    if (pendingSlides.length > 0) {
+      this._syncPreservedSlides(pendingSlides);
+    }
+  },
+
+  mergeWithUnsyncedSlides(cloudSlides, isInitialSync = false) {
+    const cloudList = Array.isArray(cloudSlides) ? cloudSlides.filter(Boolean) : [];
+    const cloudIds = new Set(cloudList.map((s) => String(s.id)));
+    const unsyncedIds = this.getUnsyncedSlideIds();
+    const hasMigrated = typeof localStorage !== "undefined" && localStorage.getItem("havaland_slides_cloud_migrated_v1") === "1";
+
+    const localList = Array.isArray(this.slides) ? this.slides : [];
+    const preserved = [];
+    const seenIds = new Set();
+
+    localList.forEach((slide) => {
+      if (!slide || !slide.id) return;
+      const idStr = String(slide.id);
+      if (cloudIds.has(idStr) || seenIds.has(idStr)) return;
+      const shouldPreserve = this.isCustomSlide(slide) && (unsyncedIds.includes(idStr) || (isInitialSync && !hasMigrated));
+      if (shouldPreserve) {
+        seenIds.add(idStr);
+        preserved.push(slide);
+        if (!unsyncedIds.includes(idStr)) {
+          this.markSlideUnsynced(idStr, true);
+        }
+      }
+    });
+
+    if (preserved.length > 0) {
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("havaland_precloud_slides_backup", JSON.stringify(preserved));
+        }
+      } catch (e) {
+        // Ignore quota warning for safety mirror
+      }
+      this._syncPreservedSlides(preserved);
+    }
+
+    if (typeof localStorage !== "undefined" && isInitialSync && !hasMigrated) {
+      try {
+        localStorage.setItem("havaland_slides_cloud_migrated_v1", "1");
+      } catch (e) {
+        // Ignore storage error
+      }
+    }
+
+    return [...preserved, ...cloudList];
+  },
+
   loadSlides() {
     try {
       const saved = localStorage.getItem("havaland_slides_v2");
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          this.slides = parsed;
+          this.slides = this.normalizeSlideList(parsed);
           return;
         }
       }
@@ -3935,9 +5466,22 @@ const HavalandSlider = {
 
   saveSlides() {
     try {
+      if (typeof localStorage === "undefined") return;
       localStorage.setItem("havaland_slides_v2", JSON.stringify(this.slides));
     } catch (e) {
       console.warn("Gagal menyimpan slide ke localStorage:", e);
+      // Jika kuota localStorage penuh oleh base64 besar, simpan slide non-base64 & 1 slide unsynced terbaru agar tidak corrupt
+      try {
+        const unsynced = new Set(this.getUnsyncedSlideIds());
+        const compact = this.slides.filter((s) => {
+          if (!s) return false;
+          const isDataUrl = String(s.url || "").startsWith("data:image/");
+          return !isDataUrl || unsynced.has(String(s.id));
+        });
+        localStorage.setItem("havaland_slides_v2", JSON.stringify(compact));
+      } catch (e2) {
+        console.warn("Fallback compact saveSlides juga melebihi kuota:", e2);
+      }
     }
   },
 
@@ -3959,34 +5503,39 @@ const HavalandSlider = {
     const isAdmin = typeof HavalandAuth !== "undefined" && HavalandAuth.isAdmin();
 
     // 1. Render Slides ke Track Carousel
-    track.innerHTML = this.slides.map((s, idx) => `
-      <div class="slider-slide" data-slide-index="${idx}" onclick="HavalandSlider.openLightbox(${idx})" title="Klik untuk memperbesar foto ${HavalandUtils.escapeHtml(s.title)}">
-        <img src="${s.url}" alt="${HavalandUtils.escapeHtml(s.title)}" class="slide-bg-img" loading="lazy" onerror="this.onerror=null;this.src='https://images.unsplash.com/photo-1570129477492-45c003edd2be?w=1200'">
+    track.innerHTML = this.slides.map((s, idx) => {
+      const cleanTitle = this.stripEmojis(s.title);
+      const cleanDesc = this.stripEmojis(s.desc);
+      const cleanBadge = this.stripEmojis(s.badge || "Havaland") || "Havaland";
+      const cleanSource = this.stripEmojis(s.source || "Google Maps") || "Google Maps";
+      const imgUrl = this.normalizeSlideUrl(s.url, s.id, s.title);
+      return `
+      <div class="slider-slide" role="button" tabindex="0" data-slide-index="${idx}" onclick="HavalandSlider.handleSlideClick(${idx}, event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();HavalandSlider.handleSlideClick(${idx}, event);}" title="Klik slide untuk menampilkan kontrol, klik lagi untuk ukuran penuh">
+        <img src="${imgUrl}" alt="${HavalandUtils.escapeHtml(cleanTitle)}" class="slide-bg-img" loading="lazy" onerror="this.onerror=null;this.src='assets/maps/gmap-p2.jpg'">
         <div class="slide-gradient-overlay"></div>
         <div class="slide-content-overlay">
           <div class="slide-badge-row">
-            <span class="slide-badge">${HavalandUtils.escapeHtml(s.badge || 'Havaland 📍')}</span>
+            <span class="slide-badge">${HavalandUtils.escapeHtml(cleanBadge)}</span>
             <span class="slide-source-tag">
-              <svg class="w-3 h-3 text-emerald-400" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/></svg>
-              <span>${HavalandUtils.escapeHtml(s.source || 'Google Maps')}</span>
+              <svg class="w-3 h-3 text-emerald-400" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/></svg>
+              <span>${HavalandUtils.escapeHtml(cleanSource)}</span>
             </span>
             ${isAdmin ? `
-              <button type="button" class="btn btn-xs btn-outline-danger" style="padding: 2px 7px; font-size: 0.68rem; z-index: 5;" onclick="event.stopPropagation(); HavalandSlider.deleteSlide('${s.id}')">
-                🗑️ Hapus
+              <button type="button" class="btn btn-xs" style="padding: 2px 9px; font-size: 0.68rem; font-weight: 600; z-index: 5; color: #ffffff; background: rgba(185, 28, 28, 0.9); border: 1px solid rgba(254, 202, 202, 0.55); border-radius: 999px; box-shadow: 0 2px 6px rgba(0,0,0,0.35);" onclick="event.stopPropagation(); HavalandSlider.deleteSlide('${s.id}')" onkeydown="event.stopPropagation();">
+                Hapus
               </button>
             ` : ''}
           </div>
-          <h3 class="slide-title">${HavalandUtils.escapeHtml(s.title)}</h3>
-          <p class="slide-desc">${HavalandUtils.escapeHtml(s.desc)}</p>
+          <h3 class="slide-title">${HavalandUtils.escapeHtml(cleanTitle)}</h3>
+          <p class="slide-desc">${HavalandUtils.escapeHtml(cleanDesc)}</p>
         </div>
       </div>
-    `).join("");
+      `;
+    }).join("");
 
-    // 2. Render Indicator Dots
+    // Clear dot scrollbar strip cleanly (uses counter & auto-hide controls instead)
     if (dotsContainer) {
-      dotsContainer.innerHTML = this.slides.map((_, idx) => `
-        <button type="button" class="slider-dot ${idx === this.currentIndex ? 'active' : ''}" onclick="HavalandSlider.goTo(${idx})" aria-label="Lompat ke slide ${idx + 1}" title="Slide ${idx + 1}"></button>
-      `).join("");
+      dotsContainer.innerHTML = "";
     }
 
     // 3. Update Text Counter & Badges
@@ -4013,10 +5562,16 @@ const HavalandSlider = {
       track.style.transform = `translateX(-${this.currentIndex * 100}%)`;
     }
 
-    // Update active dot
+    // Update active dot & keep active dot scrolled cleanly without scrollbar clutter
     const dots = document.querySelectorAll(".slider-dot");
     dots.forEach((dot, idx) => {
-      dot.classList.toggle("active", idx === this.currentIndex);
+      const isAct = idx === this.currentIndex;
+      dot.classList.toggle("active", isAct);
+      if (isAct && dot.parentElement) {
+        const parent = dot.parentElement;
+        const targetLeft = dot.offsetLeft - (parent.clientWidth / 2) + (dot.offsetWidth / 2);
+        parent.scrollLeft = Math.max(0, targetLeft);
+      }
     });
 
     // Update Counter
@@ -4027,22 +5582,27 @@ const HavalandSlider = {
   },
 
   next() {
+    this.showControls(true);
     this.goTo(this.currentIndex + 1);
-    this.restartAutoPlay();
+    this.restartAutoPlay(false);
   },
 
   prev() {
+    this.showControls(true);
     this.goTo(this.currentIndex - 1);
-    this.restartAutoPlay();
+    this.restartAutoPlay(false);
   },
 
-  startAutoPlay() {
+  startAutoPlay(fadeControls = true) {
     this.stopAutoPlay();
     if (this.isPaused) return;
     this.autoplayInterval = setInterval(() => {
       this.goTo(this.currentIndex + 1);
     }, this.autoplayDuration);
     this.updateAutoPlayIcon(true);
+    if (fadeControls) {
+      this.showControls(true);
+    }
   },
 
   stopAutoPlay() {
@@ -4052,9 +5612,9 @@ const HavalandSlider = {
     }
   },
 
-  restartAutoPlay() {
+  restartAutoPlay(fadeControls = true) {
     if (!this.isPaused) {
-      this.startAutoPlay();
+      this.startAutoPlay(fadeControls);
     }
   },
 
@@ -4063,9 +5623,10 @@ const HavalandSlider = {
     if (this.isPaused) {
       this.stopAutoPlay();
       this.updateAutoPlayIcon(false);
+      this.showControls(false);
       HavalandUtils.showToast("Slider Dijeda", "Pemutaran otomatis slide beranda dihentikan sementara.", "info");
     } else {
-      this.startAutoPlay();
+      this.startAutoPlay(true);
       this.updateAutoPlayIcon(true);
       HavalandUtils.showToast("Slider Diputar", "Pemutaran otomatis slide beranda diaktifkan kembali.", "success");
     }
@@ -4082,12 +5643,12 @@ const HavalandSlider = {
   },
 
   handleMouseEnter() {
-    this.stopAutoPlay();
+    // Biarkan autoplay tetap berjalan normal agar kontrol menghilang otomatis; klik gambar untuk memunculkan kontrol
   },
 
   handleMouseLeave() {
-    if (!this.isPaused) {
-      this.startAutoPlay();
+    if (!this.isPaused && this.controlsVisible && !this.controlsHideTimer) {
+      this.showControls(true);
     }
   },
 
@@ -4105,8 +5666,9 @@ const HavalandSlider = {
         if (Math.abs(diff) > 40) {
           if (diff > 0) this.next();
           else this.prev();
+        } else if (!this.isPaused) {
+          this.startAutoPlay(false);
         }
-        if (!this.isPaused) this.startAutoPlay();
       }, { passive: true });
     }
 
@@ -4180,15 +5742,18 @@ const HavalandSlider = {
     const grid = document.getElementById("gmap-library-grid");
     if (!grid || typeof HavalandData === "undefined" || !HavalandData.googleMapsPhotos) return;
 
-    grid.innerHTML = HavalandData.googleMapsPhotos.map((p, idx) => `
+    grid.innerHTML = HavalandData.googleMapsPhotos.map((p, idx) => {
+      const thumbSrc = String(p.url || "").startsWith("http") ? `${p.url}=w300-h200-k-no` : p.url;
+      return `
       <div class="gmap-library-card ${idx === this.selectedLibraryIndex ? 'selected' : ''}" onclick="HavalandSlider.selectLibraryPhoto(${idx})">
-        <img src="${p.url}=w300-h200-k-no" alt="${HavalandUtils.escapeHtml(p.title)}" loading="lazy">
+        <img src="${thumbSrc}" alt="${HavalandUtils.escapeHtml(p.title)}" loading="lazy" onerror="this.onerror=null;this.src='assets/maps/gmap-p2.jpg'">
         <div class="gmap-card-check">
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/></svg>
         </div>
-        <div class="gmap-card-badge">${HavalandUtils.escapeHtml(p.badge || `Foto #${idx+1}`)}</div>
+        <div class="gmap-card-badge">${HavalandUtils.escapeHtml(p.badge || `Foto #${idx + 1}`)}</div>
       </div>
-    `).join("");
+      `;
+    }).join("");
   },
 
   selectLibraryPhoto(index) {
@@ -4200,10 +5765,10 @@ const HavalandSlider = {
     const cards = document.querySelectorAll(".gmap-library-card");
     cards.forEach((c, i) => c.classList.toggle("selected", i === index));
 
-    // Set hidden image URL (high resolution)
+    // Set hidden image URL (high resolution / local permanent Google Maps asset)
     const hiddenUrl = document.getElementById("slide-selected-image-url");
     const hiddenSrc = document.getElementById("slide-selected-source");
-    if (hiddenUrl) hiddenUrl.value = photo.url + "=w1200-h675-k-no";
+    if (hiddenUrl) hiddenUrl.value = String(photo.url || "").startsWith("http") ? (photo.url + "=w1200-h675-k-no") : photo.url;
     if (hiddenSrc) hiddenSrc.value = "Google Maps Resmi";
 
     // Auto fill title & desc if empty or matching previous gmap selections
@@ -4218,7 +5783,7 @@ const HavalandSlider = {
       descInput.value = photo.desc;
     }
     if (badgeSelect && photo.badge) {
-      badgeSelect.value = "Google Maps Resmi 📍";
+      badgeSelect.value = "Google Maps Resmi";
     }
 
     this.updateLivePreview();
@@ -4240,48 +5805,27 @@ const HavalandSlider = {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
 
-    if (!file.type.startsWith("image/")) {
-      HavalandUtils.showToast("File Tidak Valid", "Harap pilih file berformat gambar (JPG, PNG, atau WebP).", "warning");
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
-        // Compress & scale to max 1280px to save storage
-        const canvas = document.createElement("canvas");
-        const maxW = 1280;
-        const maxH = 720;
-        let w = img.width;
-        let h = img.height;
-        if (w > maxW || h > maxH) {
-          const ratio = Math.min(maxW / w, maxH / h);
-          w = Math.round(w * ratio);
-          h = Math.round(h * ratio);
-        }
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-
+    HavalandApp.compressImageFile(
+      file,
+      { maxWidth: 1280, maxHeight: 768, quality: 0.84, targetLength: 420000, maxLength: 900000, preferWebp: true },
+      (dataUrl, meta) => {
         const hiddenUrl = document.getElementById("slide-selected-image-url");
         const hiddenSrc = document.getElementById("slide-selected-source");
         if (hiddenUrl) hiddenUrl.value = dataUrl;
         if (hiddenSrc) hiddenSrc.value = "Upload Admin";
         this.updateLivePreview();
-        HavalandUtils.showToast("Foto Dimuat", "Foto dari perangkat berhasil disiapkan untuk slide.", "success");
-      };
-      img.src = e.target.result;
-    };
-    reader.readAsDataURL(file);
+        const detail = meta
+          ? `Foto siap (${HavalandApp.formatByteSize(meta.compressedBytes)}, ${meta.formatLabel}).`
+          : "Foto dari perangkat berhasil disiapkan untuk slide.";
+        HavalandUtils.showToast("Foto Dimuat", detail, "success");
+      }
+    );
   },
 
   updateLivePreview() {
     const titleVal = document.getElementById("slide-add-title")?.value || "Judul Foto Slide";
     const descVal = document.getElementById("slide-add-desc")?.value || "Keterangan foto akan muncul di sini...";
-    const badgeVal = document.getElementById("slide-add-badge")?.value || "Dokumentasi Warga 📸";
+    const badgeVal = document.getElementById("slide-add-badge")?.value || "Dokumentasi Warga";
     const imgUrl = document.getElementById("slide-selected-image-url")?.value || "";
 
     const previewTitle = document.getElementById("slide-preview-title");
@@ -4328,14 +5872,35 @@ const HavalandSlider = {
       createdAt: new Date().toISOString().split("T")[0]
     };
 
-    // Tambahkan slide ke urutan pertama (paling depan)
+    // Tambahkan slide ke urutan pertama (paling depan) dan tandai agar tidak tertimpa sinkronisasi sebelum tersimpan ke DB
     this.slides.unshift(newSlide);
+    this.markSlideUnsynced(newSlide.id, true);
     this.saveSlides();
     this.render();
     this.goTo(0, true);
 
     HavalandApp.closeModal("modal-tambah-slide");
     HavalandUtils.showToast("Slide Ditambahkan!", `Foto "${newSlide.title}" berhasil dipublikasikan di slide beranda.`, "success");
+
+    if (typeof HavalandApp !== "undefined") {
+      HavalandApp.syncCloudMutation("/api/slides", "POST", newSlide).then((res) => {
+        if (res && res.ok) {
+          if (res.json && res.json.url) {
+            newSlide.url = res.json.url;
+            newSlide.fullUrl = res.json.url;
+            this.saveSlides();
+            this.render();
+          }
+          this.markSlideUnsynced(newSlide.id, false);
+        } else if (res && (res.offline || res.unauthorized || res.error || res.networkError)) {
+          HavalandUtils.showToast(
+            "Menunggu Sinkronisasi",
+            `Foto "${newSlide.title}" tetap diamankan di perangkat ini dan akan otomatis diunggah ke database saat sesi Admin aktif & online.`,
+            "info"
+          );
+        }
+      });
+    }
   },
 
   // -------------------------------------------------------------
@@ -4367,9 +5932,11 @@ const HavalandSlider = {
       return;
     }
 
-    list.innerHTML = this.slides.map((s, idx) => `
+    list.innerHTML = this.slides.map((s, idx) => {
+      const thumbUrl = this.normalizeSlideUrl(s.url, s.id, s.title);
+      return `
       <div class="manage-slide-item">
-        <img src="${s.url}" alt="${HavalandUtils.escapeHtml(s.title)}" class="manage-slide-thumb" onerror="this.onerror=null;this.src='https://images.unsplash.com/photo-1570129477492-45c003edd2be?w=200'">
+        <img src="${thumbUrl}" alt="${HavalandUtils.escapeHtml(s.title)}" class="manage-slide-thumb" onerror="this.onerror=null;this.src='assets/maps/gmap-p2.jpg'">
         <div class="manage-slide-info">
           <div style="display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.2rem;">
             <span class="badge" style="font-size: 0.65rem; background: rgba(16, 185, 129, 0.15); color: var(--primary);">#${idx + 1}</span>
@@ -4391,7 +5958,8 @@ const HavalandSlider = {
           </button>
         </div>
       </div>
-    `).join("");
+      `;
+    }).join("");
   },
 
   moveSlide(index, direction) {
@@ -4405,6 +5973,9 @@ const HavalandSlider = {
     this.saveSlides();
     this.render();
     this.renderManageList();
+    if (typeof HavalandApp !== "undefined") {
+      HavalandApp.syncCloudMutation("/api/slides", "PUT", { orderedIds: this.slides.map(s => s.id) });
+    }
   },
 
   deleteSlide(slideId) {
@@ -4418,10 +5989,14 @@ const HavalandSlider = {
 
     if (confirm(`Apakah Anda yakin ingin menghapus "${title}" dari slide beranda?`)) {
       this.slides = this.slides.filter(s => s.id !== slideId);
+      this.markSlideUnsynced(slideId, false);
       this.saveSlides();
       this.render();
       this.renderManageList();
       HavalandUtils.showToast("Slide Dihapus", `Foto "${title}" telah dihapus dari slide beranda.`, "info");
+      if (typeof HavalandApp !== "undefined") {
+        HavalandApp.syncCloudMutation("/api/slides", "DELETE", { id: slideId });
+      }
     }
   },
 
@@ -4431,12 +6006,20 @@ const HavalandSlider = {
       return;
     }
 
-    if (confirm("Kembalikan slide ke 6 foto awal Google Maps resmi Havaland Residence?")) {
+    if (confirm("Kembalikan slide ke 20 foto koleksi Google Maps resmi Havaland Residence?")) {
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.removeItem("havaland_unsynced_slide_ids");
+        }
+      } catch (e) {}
       this.slides = JSON.parse(JSON.stringify(HavalandData.defaultSlides));
       this.saveSlides();
       this.render();
       this.renderManageList();
       HavalandUtils.showToast("Slide Direset", "Slide beranda telah dikembalikan ke foto resmi Google Maps.", "success");
+      if (typeof HavalandApp !== "undefined") {
+        HavalandApp.syncCloudMutation("/api/slides", "PUT", { action: "reset" });
+      }
     }
   },
 
@@ -4457,10 +6040,14 @@ const HavalandSlider = {
 
     if (!modal || !img) return;
 
-    img.src = slide.fullUrl || slide.url;
-    if (title) title.textContent = slide.title;
-    if (desc) desc.textContent = slide.desc;
-    if (badge) badge.textContent = slide.badge || "Google Maps 📍";
+    img.onerror = () => {
+      img.onerror = null;
+      img.src = "assets/maps/gmap-p2.jpg";
+    };
+    img.src = this.normalizeSlideUrl(slide.fullUrl || slide.full_url || slide.url, slide.id, slide.title);
+    if (title) title.textContent = this.stripEmojis(slide.title);
+    if (desc) desc.textContent = this.stripEmojis(slide.desc);
+    if (badge) badge.textContent = this.stripEmojis(slide.badge || "Google Maps Resmi") || "Google Maps Resmi";
     if (mapsLink) mapsLink.href = slide.mapsUrl || "https://maps.app.goo.gl/Ujdz5idEU8PSaUEq6";
 
     modal.classList.add("active");
