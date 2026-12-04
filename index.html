@@ -2350,10 +2350,12 @@
 
   <!-- Modal Edit Detail Rekening Kas (Khusus Admin / Bendahara RT) -->
   <div id="modal-edit-rekening" class="modal-overlay" onclick="HavalandApp.handleBackdropClick(event, 'modal-edit-rekening')">
-    <div class="modal-dialog modal-md">
+    <div class="modal-container">
       <div class="modal-header">
-        <h3 class="modal-title">Edit Detail Rekening Kas</h3>
-        <button type="button" class="modal-close" onclick="HavalandApp.closeModal('modal-edit-rekening')" aria-label="Tutup">&times;</button>
+        <h3>Edit Detail Rekening Kas</h3>
+        <button type="button" class="icon-btn" onclick="HavalandApp.closeModal('modal-edit-rekening')" aria-label="Tutup">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
       </div>
       <form onsubmit="HavalandApp.saveRekening(event)">
         <div class="modal-body" style="display: flex; flex-direction: column; gap: 0.9rem;">
