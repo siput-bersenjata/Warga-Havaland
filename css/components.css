@@ -477,6 +477,43 @@
   gap: 0.65rem;
 }
 
+.cashflow-period-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.cashflow-period-prev {
+  margin-top: 0.85rem;
+  padding-top: 0.85rem;
+  border-top: 1px dashed var(--surface-border);
+}
+
+.cashflow-period-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.cashflow-period-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.cashflow-period-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--surface-border);
+}
+
 .filter-summary-right {
   display: flex;
   align-items: center;
@@ -498,7 +535,44 @@
 }
 
 @media (max-width: 639px) {
-  .filter-summary-right {
+  .cashflow-period-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.cashflow-period-prev {
+  margin-top: 0.85rem;
+  padding-top: 0.85rem;
+  border-top: 1px dashed var(--surface-border);
+}
+
+.cashflow-period-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.cashflow-period-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.cashflow-period-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--surface-border);
+}
+
+.filter-summary-right {
     width: 100%;
     justify-content: space-between;
   }

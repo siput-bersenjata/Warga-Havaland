@@ -222,21 +222,44 @@
 
       <!-- Bottom 3-Column Color-Coded Grid (Arus Kas | 3 Transaksi | Agenda & Kontak Cepat) -->
       <div class="beranda-three-col">
-        <!-- Kolom 1: Arus Kas Bulan Ini (Emerald Top Accent) -->
+        <!-- Kolom 1: Arus Kas Bulan Ini & Bulan Kemarin (Emerald Top Accent) -->
         <div class="card card-accent-emerald" style="display: flex; flex-direction: column;">
           <div class="section-header compact-header">
-            <h2 class="section-title text-3d">Arus Kas Bulan Ini</h2>
+            <h2 class="section-title text-3d">Arus Kas</h2>
             <button type="button" class="btn btn-secondary btn-sm" onclick="HavalandApp.navigate('kas')">Detail</button>
           </div>
 
-          <div class="cashflow-rows">
-            <div class="cashflow-row-item">
-              <span class="cashflow-row-label">Pemasukan</span>
-              <strong class="cashflow-row-val text-masuk tabular-nums" id="kpi-masuk">Rp 7.700.000</strong>
+          <div class="cashflow-period-group">
+            <div class="cashflow-period-head">
+              <span class="cashflow-period-title">Arus Kas Bulan Ini</span>
+              <span class="cashflow-period-badge" id="kpi-bulan-ini-label">-</span>
             </div>
-            <div class="cashflow-row-item">
-              <span class="cashflow-row-label">Pengeluaran</span>
-              <strong class="cashflow-row-val text-keluar tabular-nums" id="kpi-keluar">Rp 5.800.000</strong>
+            <div class="cashflow-rows">
+              <div class="cashflow-row-item">
+                <span class="cashflow-row-label">Pemasukan</span>
+                <strong class="cashflow-row-val text-masuk tabular-nums" id="kpi-masuk">Rp 0</strong>
+              </div>
+              <div class="cashflow-row-item">
+                <span class="cashflow-row-label">Pengeluaran</span>
+                <strong class="cashflow-row-val text-keluar tabular-nums" id="kpi-keluar">Rp 0</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="cashflow-period-group cashflow-period-prev">
+            <div class="cashflow-period-head">
+              <span class="cashflow-period-title">Arus Kas Bulan Kemarin</span>
+              <span class="cashflow-period-badge" id="kpi-bulan-kemarin-label">-</span>
+            </div>
+            <div class="cashflow-rows">
+              <div class="cashflow-row-item">
+                <span class="cashflow-row-label">Pemasukan</span>
+                <strong class="cashflow-row-val text-masuk tabular-nums" id="kpi-masuk-kemarin">Rp 0</strong>
+              </div>
+              <div class="cashflow-row-item">
+                <span class="cashflow-row-label">Pengeluaran</span>
+                <strong class="cashflow-row-val text-keluar tabular-nums" id="kpi-keluar-kemarin">Rp 0</strong>
+              </div>
             </div>
           </div>
 
@@ -354,7 +377,7 @@
         <div class="card card-accent-cobalt rekening-card">
           <div class="rekening-info">
             <div class="rekening-title">Rekening Kas Resmi RT 04 Havaland</div>
-            <p class="rekening-desc">Iuran keamanan dan kebersihan Rp 350.000/KK per bulan disalurkan ke rekening ini.</p>
+            <p class="rekening-desc" id="kas-rek-desc">Iuran keamanan dan kebersihan Rp 350.000/KK per bulan disalurkan ke rekening ini.</p>
             <div class="rekening-detail-row">
               <span class="rekening-bank" id="kas-rek-bank">Bank Mandiri</span>
               <strong class="rekening-number tabular-nums" id="kas-rek-nomor">106-00-9823412-1</strong>
@@ -362,6 +385,9 @@
             </div>
           </div>
           <div class="rekening-actions">
+            <button type="button" id="btn-edit-rekening" class="btn btn-secondary btn-sm finance-only-btn" style="display: none;" onclick="HavalandApp.openEditRekeningModal()">
+              Edit Rekening
+            </button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="HavalandApp.salinRekening(HavalandData.profile.rekeningKas.nomorRekening)">
               Salin No. Rekening
             </button>
@@ -2321,6 +2347,40 @@
 
   <!-- Hidden File Input for Data Restore -->
   <input type="file" id="backup-file-input" accept=".json" style="display: none;" onchange="HavalandBackup.handleFileSelected(event)">
+
+  <!-- Modal Edit Detail Rekening Kas (Khusus Admin / Bendahara RT) -->
+  <div id="modal-edit-rekening" class="modal-overlay" onclick="HavalandApp.handleBackdropClick(event, 'modal-edit-rekening')">
+    <div class="modal-dialog modal-md">
+      <div class="modal-header">
+        <h3 class="modal-title">Edit Detail Rekening Kas</h3>
+        <button type="button" class="modal-close" onclick="HavalandApp.closeModal('modal-edit-rekening')" aria-label="Tutup">&times;</button>
+      </div>
+      <form onsubmit="HavalandApp.saveRekening(event)">
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 0.9rem;">
+          <div class="form-group">
+            <label for="edit-rek-bank" class="form-label">Nama Bank</label>
+            <input type="text" id="edit-rek-bank" class="form-control" required maxlength="80" placeholder="Contoh: Bank Mandiri / BCA">
+          </div>
+          <div class="form-group">
+            <label for="edit-rek-nomor" class="form-label">Nomor Rekening</label>
+            <input type="text" id="edit-rek-nomor" class="form-control" required maxlength="80" placeholder="Contoh: 106-00-9823412-1">
+          </div>
+          <div class="form-group">
+            <label for="edit-rek-an" class="form-label">Atas Nama</label>
+            <input type="text" id="edit-rek-an" class="form-control" required maxlength="140" placeholder="Contoh: KAS RT 04 WARGA HAVALAND">
+          </div>
+          <div class="form-group">
+            <label for="edit-rek-desc" class="form-label">Keterangan / Nominal Iuran</label>
+            <textarea id="edit-rek-desc" class="form-control" rows="2" maxlength="300" placeholder="Contoh: Iuran keamanan dan kebersihan Rp 350.000/KK per bulan disalurkan ke rekening ini."></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="HavalandApp.closeModal('modal-edit-rekening')">Batal</button>
+          <button type="submit" id="btn-save-rekening" class="btn btn-primary">Simpan Rekening</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- Scripts -->
   <script src="js/data.js"></script>

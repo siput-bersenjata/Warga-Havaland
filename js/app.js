@@ -351,6 +351,10 @@ const HavalandApp = {
       if (data.kasSummary) {
         HavalandData.kasSummary = { ...HavalandData.kasSummary, ...data.kasSummary };
       }
+      if (data.rekeningKas && HavalandData.profile) {
+        HavalandData.profile.rekeningKas = { ...HavalandData.profile.rekeningKas, ...data.rekeningKas };
+        this.syncRekeningInfo();
+      }
 
       this.renderKPIs();
       this.renderMiniChart();
@@ -445,6 +449,7 @@ const HavalandApp = {
     const kasBank = document.getElementById("kas-rek-bank");
     const kasNo = document.getElementById("kas-rek-nomor");
     const kasAn = document.getElementById("kas-rek-an");
+    const kasDesc = document.getElementById("kas-rek-desc");
     const cekBank = document.getElementById("cek-rekening-bank");
     const cekNo = document.getElementById("cek-rekening-nomor");
     const cekAn = document.getElementById("cek-rekening-an");
@@ -453,6 +458,7 @@ const HavalandApp = {
     if (kasBank) kasBank.textContent = rek.bank;
     if (kasNo) kasNo.textContent = rek.nomorRekening;
     if (kasAn) kasAn.textContent = `a.n. ${rek.atasNama}`;
+    if (kasDesc && rek.keteranganIuran) kasDesc.textContent = rek.keteranganIuran;
     if (cekBank) cekBank.textContent = `${rek.bank}:`;
     if (cekNo) cekNo.textContent = rek.nomorRekening;
     if (cekAn) cekAn.textContent = `a.n. ${rek.atasNama}`;
@@ -916,12 +922,45 @@ const HavalandApp = {
     const elSaldo = document.getElementById("kpi-saldo");
     const elMasuk = document.getElementById("kpi-masuk");
     const elKeluar = document.getElementById("kpi-keluar");
+    const elMasukPrev = document.getElementById("kpi-masuk-kemarin");
+    const elKeluarPrev = document.getElementById("kpi-keluar-kemarin");
+    const elLabelIni = document.getElementById("kpi-bulan-ini-label");
+    const elLabelPrev = document.getElementById("kpi-bulan-kemarin-label");
     const elPartisipasi = document.getElementById("kpi-partisipasi");
     const elKKCount = document.getElementById("kpi-kk-count");
 
+    const refDate = this.getEffectiveDate();
+    const curYear = refDate.getFullYear();
+    const curMonth = refDate.getMonth();
+    const prevDate = new Date(curYear, curMonth - 1, 1);
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const curYM = `${curYear}-${pad2(curMonth + 1)}`;
+    const prevYM = `${prevDate.getFullYear()}-${pad2(prevDate.getMonth() + 1)}`;
+    const bulanShort = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+
+    let curMasuk = 0;
+    let curKeluar = 0;
+    let prevMasuk = 0;
+    let prevKeluar = 0;
+    (HavalandData.transaksi || []).forEach(t => {
+      const tgl = String(t.tanggal || "");
+      const nom = Number(t.nominal) || 0;
+      if (tgl.startsWith(curYM)) {
+        if (t.jenis === "masuk") curMasuk += nom;
+        else curKeluar += nom;
+      } else if (tgl.startsWith(prevYM)) {
+        if (t.jenis === "masuk") prevMasuk += nom;
+        else prevKeluar += nom;
+      }
+    });
+
     if (elSaldo) elSaldo.textContent = HavalandUtils.formatRupiah(s.saldoSaatIni);
-    if (elMasuk) elMasuk.textContent = HavalandUtils.formatRupiah(s.pemasukanBulanIni);
-    if (elKeluar) elKeluar.textContent = HavalandUtils.formatRupiah(s.pengeluaranBulanIni);
+    if (elLabelIni) elLabelIni.textContent = `${bulanShort[curMonth]} ${curYear}`;
+    if (elLabelPrev) elLabelPrev.textContent = `${bulanShort[prevDate.getMonth()]} ${prevDate.getFullYear()}`;
+    if (elMasuk) elMasuk.textContent = HavalandUtils.formatRupiah(curMasuk);
+    if (elKeluar) elKeluar.textContent = HavalandUtils.formatRupiah(curKeluar);
+    if (elMasukPrev) elMasukPrev.textContent = HavalandUtils.formatRupiah(prevMasuk);
+    if (elKeluarPrev) elKeluarPrev.textContent = HavalandUtils.formatRupiah(prevKeluar);
 
     const pct = ((s.wargaSudahBayar / s.totalKK) * 100).toFixed(1);
     if (elPartisipasi) elPartisipasi.textContent = `${pct}%`;
@@ -3637,6 +3676,74 @@ END:VCALENDAR`;
       });
     } else {
       HavalandUtils.showToast("Nomor Rekening", norek, "info");
+    }
+  },
+
+  openEditRekeningModal() {
+    if (!HavalandAuth.isFinanceManager()) {
+      HavalandUtils.showToast("Akses Terbatas", "Hanya Admin RT atau Bendahara RT yang dapat mengubah detail rekening.", "error");
+      return;
+    }
+    const rek = HavalandData?.profile?.rekeningKas || {};
+    const bankEl = document.getElementById("edit-rek-bank");
+    const noEl = document.getElementById("edit-rek-nomor");
+    const anEl = document.getElementById("edit-rek-an");
+    const descEl = document.getElementById("edit-rek-desc");
+    if (bankEl) bankEl.value = rek.bank || "";
+    if (noEl) noEl.value = rek.nomorRekening || "";
+    if (anEl) anEl.value = rek.atasNama || "";
+    if (descEl) descEl.value = rek.keteranganIuran || "Iuran keamanan dan kebersihan Rp 350.000/KK per bulan disalurkan ke rekening ini.";
+    this.openModal("modal-edit-rekening");
+  },
+
+  async saveRekening(event) {
+    event.preventDefault();
+    if (!HavalandAuth.isFinanceManager()) return;
+    const bank = (document.getElementById("edit-rek-bank")?.value || "").trim();
+    const nomorRekening = (document.getElementById("edit-rek-nomor")?.value || "").trim();
+    const atasNama = (document.getElementById("edit-rek-an")?.value || "").trim();
+    const keteranganIuran = (document.getElementById("edit-rek-desc")?.value || "").trim();
+
+    if (!bank || !nomorRekening || !atasNama) {
+      HavalandUtils.showToast("Validasi", "Nama bank, nomor rekening, dan atas nama wajib diisi.", "error");
+      return;
+    }
+
+    const btn = document.getElementById("btn-save-rekening");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Menyimpan...";
+    }
+
+    try {
+      const token = HavalandAuth.getToken();
+      const res = await fetch("/api/rekening", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ bank, nomorRekening, atasNama, keteranganIuran })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || json.message || "Gagal menyimpan rekening.");
+      }
+
+      if (HavalandData.profile) {
+        HavalandData.profile.rekeningKas = { ...HavalandData.profile.rekeningKas, ...json.data };
+      }
+      if (json.version) this.lastDataVersion = json.version;
+      this.syncRekeningInfo();
+      this.closeModal("modal-edit-rekening");
+      HavalandUtils.showToast("Tersimpan", "Detail rekening kas berhasil diperbarui!", "success");
+    } catch (err) {
+      HavalandUtils.showToast("Gagal", err.message || "Gagal menyimpan detail rekening.", "error");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Simpan Rekening";
+      }
     }
   },
 
