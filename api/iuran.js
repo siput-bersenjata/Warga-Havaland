@@ -1,5 +1,5 @@
 const store = require('../lib/store');
-const { validateToken, isAdminUser, setCorsHeaders, handlePreflight, safeErrorResponse } = require('../lib/auth');
+const { validateToken, isAdminUser, setCorsHeaders, handlePreflight, safeErrorResponse, validateStringLength } = require('../lib/auth');
 
 function canManageFinance(user) {
   if (!user) return false;
@@ -47,6 +47,28 @@ module.exports = async function handler(req, res) {
     try {
       await store.ensureReady();
       const body = req.body || {};
+
+      if (body.action === 'rekening') {
+        const { bank, nomorRekening, atasNama, keteranganIuran } = body;
+        if (!bank || !nomorRekening || !atasNama) {
+          return safeErrorResponse(res, 400, 'Nama bank, nomor rekening, dan atas nama wajib diisi.');
+        }
+        const lenErr = [
+          validateStringLength(bank, 'Nama Bank', 80),
+          validateStringLength(nomorRekening, 'Nomor Rekening', 80),
+          validateStringLength(atasNama, 'Atas Nama', 140),
+          validateStringLength(keteranganIuran || '', 'Keterangan Iuran', 300)
+        ].filter(Boolean);
+        if (lenErr.length > 0) return safeErrorResponse(res, 400, lenErr[0]);
+
+        const saved = await store.updateRekeningKas({ bank, nomorRekening, atasNama, keteranganIuran });
+        return res.status(200).json({
+          success: true,
+          version: saved.version,
+          data: saved.data,
+          message: 'Detail rekening kas berhasil diperbarui.'
+        });
+      }
 
       if (body.action === 'tarif') {
         const saved = await store.updateIuranTarif({

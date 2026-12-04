@@ -4078,13 +4078,13 @@ END:VCALENDAR`;
 
     try {
       const token = HavalandAuth.getToken();
-      const res = await fetch("/api/rekening", {
-        method: "PUT",
+      const res = await fetch("/api/iuran", {
+        method: "POST",
         headers: {
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {})
         },
-        body: JSON.stringify({ bank, nomorRekening, atasNama, keteranganIuran })
+        body: JSON.stringify({ action: "rekening", bank, nomorRekening, atasNama, keteranganIuran })
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
