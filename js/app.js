@@ -2732,7 +2732,7 @@ END:VCALENDAR`;
             this.setTrxPhotoPreview("edit", t.buktiFoto);
           }
         }
-      } catch (_) {}
+      } catch (_) { }
     }
   },
 
@@ -3143,6 +3143,25 @@ END:VCALENDAR`;
     return `${bulan[idx] || m[2]} ${m[1]}`;
   },
 
+  formatPeriodeShort(ym) {
+    const m = String(ym || "").match(/^(\d{4})-(\d{2})$/);
+    if (!m) return "Belum";
+    const bulan = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+    const idx = parseInt(m[2], 10) - 1;
+    return `${bulan[idx] || m[2]} ${m[1]}`;
+  },
+
+  getLatestPaidMonthForWarga(wargaId, jenis) {
+    const records = Array.isArray(HavalandData.iuranBulanan) ? HavalandData.iuranBulanan : [];
+    const paidMonths = records
+      .filter(r => r && r.wargaId === wargaId && (jenis === "air" ? r.airLunas : r.pjuLunas))
+      .map(r => String(r.periode || ""))
+      .filter(p => /^\d{4}-\d{2}$/.test(p))
+      .sort()
+      .reverse();
+    return paidMonths[0] || "";
+  },
+
   getIuranRowsForPeriode(periode) {
     const wargaList = Array.isArray(HavalandData.warga) ? HavalandData.warga : [];
     const records = Array.isArray(HavalandData.iuranBulanan) ? HavalandData.iuranBulanan : [];
@@ -3216,6 +3235,7 @@ END:VCALENDAR`;
 
     const canManage = typeof HavalandAuth !== "undefined" && HavalandAuth.isFinanceManager();
     const esc = (s) => HavalandUtils.escapeHtml(s);
+    const currentNowYM = this.getDefaultIuranPeriode();
 
     const tbody = document.getElementById("iuran-table-body");
     if (tbody) {
@@ -3223,32 +3243,30 @@ END:VCALENDAR`;
         tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 2rem; color: var(--text-muted);">Tidak ada data warga yang cocok dengan filter ini.</td></tr>`;
       } else {
         tbody.innerHTML = filtered.map(r => {
-          const pjuBadge = r.pjuLunas
-            ? `<span class="badge badge-success">Lunas</span><div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">${esc(HavalandUtils.formatISODateShort(r.pjuTgl))}</div>`
-            : `<span class="badge badge-danger">Belum</span>`;
-          const airBadge = r.airLunas
-            ? `<span class="badge badge-success">Lunas</span><div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">${esc(HavalandUtils.formatISODateShort(r.airTgl))}</div>`
-            : `<span class="badge badge-danger">Belum</span>`;
+          const lastPju = this.getLatestPaidMonthForWarga(r.warga.id, "pju");
+          const lastAir = this.getLatestPaidMonthForWarga(r.warga.id, "air");
+          const pjuIsCurrent = lastPju === currentNowYM;
+          const airIsCurrent = lastAir === currentNowYM;
+
+          const pjuBadge = `<span class="iuran-last-month ${pjuIsCurrent ? 'is-current' : 'is-overdue'}">${esc(lastPju ? this.formatPeriodeShort(lastPju) : 'Belum')}</span>`;
+          const airBadge = `<span class="iuran-last-month ${airIsCurrent ? 'is-current' : 'is-overdue'}">${esc(lastAir ? this.formatPeriodeShort(lastAir) : 'Belum')}</span>`;
           const gabBadge = r.status === "lunas"
             ? `<span class="badge badge-success">Lunas Penuh</span>`
             : (r.status === "sebagian" ? `<span class="badge badge-warning">Sebagian</span>` : `<span class="badge badge-danger">Belum Lunas</span>`);
 
           const wIdAttr = esc(r.warga.id);
           const aksiHtml = canManage
-            ? `<div class="iuran-actions-cell">
-                 <button type="button" class="btn btn-sm ${r.pjuLunas ? 'btn-secondary' : 'btn-primary'}" onclick="HavalandApp.toggleIuranLunas('${wIdAttr}', 'pju', ${!r.pjuLunas})">${r.pjuLunas ? 'Batal PJU' : 'Lunas PJU'}</button>
-                 <button type="button" class="btn btn-sm ${r.airLunas ? 'btn-secondary' : 'btn-primary'}" onclick="HavalandApp.toggleIuranLunas('${wIdAttr}', 'air', ${!r.airLunas})">${r.airLunas ? 'Batal Air' : 'Lunas Air'}</button>
-               </div>`
+            ? `<button type="button" class="btn btn-secondary btn-sm" onclick="HavalandApp.openEditIuranWargaModal('${wIdAttr}')">Edit</button>`
             : (r.status === "lunas"
-              ? `<span style="font-size:0.78rem;color:var(--text-muted);">Sudah Lunas</span>`
+              ? `<span style="font-size:0.78rem;color:var(--text-muted);">Lunas</span>`
               : `<button type="button" class="btn btn-whatsapp btn-sm" onclick="HavalandApp.konfirmasiIuranBulanWA('${wIdAttr}')">Konfirmasi WA</button>`);
 
           return `<tr>
             <td><strong>${esc(r.warga.blok)}</strong></td>
             <td>${esc(r.warga.namaKK)}</td>
-            <td>${pjuBadge}</td>
-            <td>${airBadge}</td>
-            <td>${gabBadge}</td>
+            <td style="text-align: center;">${pjuBadge}</td>
+            <td style="text-align: center;">${airBadge}</td>
+            <td style="text-align: center;">${gabBadge}</td>
             <td style="text-align: center;">${aksiHtml}</td>
           </tr>`;
         }).join("");
@@ -3262,14 +3280,15 @@ END:VCALENDAR`;
       } else {
         mob.innerHTML = filtered.map(r => {
           const wIdAttr = esc(r.warga.id);
+          const lastPju = this.getLatestPaidMonthForWarga(r.warga.id, "pju");
+          const lastAir = this.getLatestPaidMonthForWarga(r.warga.id, "air");
+          const pjuIsCurrent = lastPju === currentNowYM;
+          const airIsCurrent = lastAir === currentNowYM;
           const gabBadge = r.status === "lunas"
             ? `<span class="badge badge-success">Lunas Penuh</span>`
             : (r.status === "sebagian" ? `<span class="badge badge-warning">Sebagian</span>` : `<span class="badge badge-danger">Belum Lunas</span>`);
           const aksiHtml = canManage
-            ? `<div class="iuran-actions-cell" style="margin-top:0.65rem;justify-content:flex-start;">
-                 <button type="button" class="btn btn-sm ${r.pjuLunas ? 'btn-secondary' : 'btn-primary'}" onclick="HavalandApp.toggleIuranLunas('${wIdAttr}', 'pju', ${!r.pjuLunas})">${r.pjuLunas ? 'Batal PJU' : 'Lunas PJU'}</button>
-                 <button type="button" class="btn btn-sm ${r.airLunas ? 'btn-secondary' : 'btn-primary'}" onclick="HavalandApp.toggleIuranLunas('${wIdAttr}', 'air', ${!r.airLunas})">${r.airLunas ? 'Batal Air' : 'Lunas Air'}</button>
-               </div>`
+            ? `<div style="margin-top:0.65rem;"><button type="button" class="btn btn-secondary btn-sm" onclick="HavalandApp.openEditIuranWargaModal('${wIdAttr}')">Edit</button></div>`
             : (r.status === "lunas" ? "" : `<div style="margin-top:0.65rem;"><button type="button" class="btn btn-whatsapp btn-sm" onclick="HavalandApp.konfirmasiIuranBulanWA('${wIdAttr}')">Konfirmasi WA</button></div>`);
 
           return `<div class="card trx-mobile-card">
@@ -3278,8 +3297,8 @@ END:VCALENDAR`;
               ${gabBadge}
             </div>
             <div style="display:flex;gap:0.75rem;margin-top:0.5rem;font-size:0.82rem;flex-wrap:wrap;">
-              <span>Listrik PJU: <strong class="${r.pjuLunas ? 'text-masuk' : 'text-keluar'}">${r.pjuLunas ? 'Lunas' : 'Belum'}</strong></span>
-              <span>Air: <strong class="${r.airLunas ? 'text-masuk' : 'text-keluar'}">${r.airLunas ? 'Lunas' : 'Belum'}</strong></span>
+              <span>PJU: <strong class="${pjuIsCurrent ? 'text-masuk' : 'text-keluar'}">${esc(lastPju ? this.formatPeriodeShort(lastPju) : 'Belum')}</strong></span>
+              <span>Air: <strong class="${airIsCurrent ? 'text-masuk' : 'text-keluar'}">${esc(lastAir ? this.formatPeriodeShort(lastAir) : 'Belum')}</strong></span>
             </div>
             ${aksiHtml}
           </div>`;
@@ -3288,7 +3307,60 @@ END:VCALENDAR`;
     }
   },
 
-  async toggleIuranLunas(wargaId, jenis, lunas) {
+  openEditIuranWargaModal(wargaId) {
+    if (!HavalandAuth.isFinanceManager()) {
+      HavalandUtils.showToast("Akses Terbatas", "Hanya Admin RT atau Bendahara RT yang dapat mengedit iuran.", "error");
+      return;
+    }
+    const w = (HavalandData.warga || []).find(item => item.id === wargaId);
+    if (!w) return;
+    const periode = this.currentIuranPeriode || this.getDefaultIuranPeriode();
+    document.getElementById("edit-iuran-warga-id").value = wargaId;
+    document.getElementById("edit-iuran-title").textContent = `Edit Iuran: Blok ${w.blok} (${w.namaKK})`;
+    document.getElementById("edit-iuran-bulan").value = periode;
+    this.onEditIuranMonthChange();
+    this.openModal("modal-edit-iuran-warga");
+  },
+
+  onEditIuranMonthChange() {
+    const wargaId = document.getElementById("edit-iuran-warga-id")?.value;
+    const periode = document.getElementById("edit-iuran-bulan")?.value;
+    if (!wargaId || !periode) return;
+    const rows = this.getIuranRowsForPeriode(periode);
+    const r = rows.find(item => item.warga.id === wargaId) || {};
+    const tarif = HavalandData.iuranTarif || { pjuNominal: 150000, airNominal: 200000 };
+    document.getElementById("edit-iuran-pju-check").checked = Boolean(r.pjuLunas);
+    document.getElementById("edit-iuran-pju-nom").value = r.pjuNominal || tarif.pjuNominal;
+    document.getElementById("edit-iuran-air-check").checked = Boolean(r.airLunas);
+    document.getElementById("edit-iuran-air-nom").value = r.airNominal || tarif.airNominal;
+  },
+
+  async saveEditIuranWarga(event) {
+    event.preventDefault();
+    if (!HavalandAuth.isFinanceManager()) return;
+    const wargaId = document.getElementById("edit-iuran-warga-id")?.value;
+    const periode = document.getElementById("edit-iuran-bulan")?.value;
+    const pjuLunas = document.getElementById("edit-iuran-pju-check").checked;
+    const pjuNom = parseInt(document.getElementById("edit-iuran-pju-nom").value || "0", 10);
+    const airLunas = document.getElementById("edit-iuran-air-check").checked;
+    const airNom = parseInt(document.getElementById("edit-iuran-air-nom").value || "0", 10);
+
+    const btn = document.getElementById("btn-save-edit-iuran");
+    if (btn) { btn.disabled = true; btn.textContent = "Menyimpan..."; }
+    try {
+      const prevPeriode = this.currentIuranPeriode;
+      this.currentIuranPeriode = periode;
+      await this.toggleIuranLunas(wargaId, "pju", pjuLunas, pjuNom);
+      await this.toggleIuranLunas(wargaId, "air", airLunas, airNom);
+      this.currentIuranPeriode = prevPeriode || periode;
+      this.closeModal("modal-edit-iuran-warga");
+      this.renderIuranBulanan();
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "Simpan Perubahan"; }
+    }
+  },
+
+  async toggleIuranLunas(wargaId, jenis, lunas, customNominal = null) {
     if (!HavalandAuth.isFinanceManager()) {
       HavalandUtils.showToast("Akses Terbatas", "Hanya Admin RT atau Bendahara RT yang dapat mengubah status iuran.", "error");
       return;
@@ -3302,7 +3374,7 @@ END:VCALENDAR`;
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {})
         },
-        body: JSON.stringify({ periode, wargaId, jenis, lunas })
+        body: JSON.stringify({ periode, wargaId, jenis, lunas, nominal: customNominal })
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
@@ -4944,7 +5016,7 @@ const HavalandBackup = {
         };
         localStorage.setItem("havaland_latest_snapshot", JSON.stringify(compactPayload));
         localStorage.setItem("havaland_last_snapshot_time", new Date().toLocaleString("id-ID"));
-      } catch (e2) {}
+      } catch (e2) { }
     }
     if (typeof HavalandSettings !== "undefined") {
       HavalandSettings.renderBackupSection();
@@ -5115,7 +5187,7 @@ const HavalandBackup = {
         };
         localStorage.setItem("havaland_latest_snapshot", JSON.stringify(compactPayload));
         localStorage.setItem("havaland_last_snapshot_time", new Date().toLocaleString("id-ID"));
-      } catch (e2) {}
+      } catch (e2) { }
     }
     console.log("Auto-snapshot data Havaland berhasil disimpan.");
   },
@@ -6479,7 +6551,7 @@ const HavalandSlider = {
         if (typeof localStorage !== "undefined") {
           localStorage.removeItem("havaland_unsynced_slide_ids");
         }
-      } catch (e) {}
+      } catch (e) { }
       this.slides = JSON.parse(JSON.stringify(HavalandData.defaultSlides));
       this.saveSlides();
       this.render();

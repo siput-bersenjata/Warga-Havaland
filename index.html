@@ -630,15 +630,15 @@
       <!-- Desktop Table -->
       <div class="card desktop-table-container" style="padding: 0; overflow: hidden; margin-bottom: 2rem;">
         <div class="table-responsive">
-          <table class="ledger-table">
+          <table class="ledger-table iuran-table">
             <thead>
               <tr>
-                <th>Blok</th>
+                <th style="width: 90px;">Blok</th>
                 <th>Nama Warga / KK</th>
-                <th>Listrik PJU</th>
-                <th>Air</th>
-                <th>Status Gabungan</th>
-                <th style="text-align: center;">Aksi</th>
+                <th style="width: 150px; text-align: center;">Listrik PJU</th>
+                <th style="width: 150px; text-align: center;">Air</th>
+                <th style="width: 150px; text-align: center;">Status</th>
+                <th style="width: 140px; text-align: center;">Aksi</th>
               </tr>
             </thead>
             <tbody id="iuran-table-body">
@@ -2512,6 +2512,45 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" onclick="HavalandApp.closeModal('modal-tarif-iuran')">Batal</button>
           <button type="submit" id="btn-save-tarif-iuran" class="btn btn-primary">Simpan Tarif</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Edit Status Iuran Warga (Pilih Bulan & Jenis Iuran) -->
+  <div id="modal-edit-iuran-warga" class="modal-overlay" onclick="HavalandApp.handleBackdropClick(event, 'modal-edit-iuran-warga')">
+    <div class="modal-container">
+      <div class="modal-header">
+        <h3 id="edit-iuran-title">Edit Iuran Warga</h3>
+        <button type="button" class="icon-btn" onclick="HavalandApp.closeModal('modal-edit-iuran-warga')" aria-label="Tutup">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <form onsubmit="HavalandApp.saveEditIuranWarga(event)">
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 0.9rem;">
+          <input type="hidden" id="edit-iuran-warga-id">
+          <div class="form-group">
+            <label for="edit-iuran-bulan" class="form-label">Pilih Bulan Pembayaran</label>
+            <input type="month" id="edit-iuran-bulan" class="form-control" required onchange="HavalandApp.onEditIuranMonthChange()">
+          </div>
+          <div class="iuran-edit-item-box">
+            <label class="iuran-check-label">
+              <input type="checkbox" id="edit-iuran-pju-check">
+              <span><strong>Listrik PJU</strong> Lunas</span>
+            </label>
+            <input type="number" id="edit-iuran-pju-nom" class="form-control" min="0" step="1000" placeholder="Nominal PJU (Rp)">
+          </div>
+          <div class="iuran-edit-item-box">
+            <label class="iuran-check-label">
+              <input type="checkbox" id="edit-iuran-air-check">
+              <span><strong>Air</strong> Lunas</span>
+            </label>
+            <input type="number" id="edit-iuran-air-nom" class="form-control" min="0" step="1000" placeholder="Nominal Air (Rp)">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="HavalandApp.closeModal('modal-edit-iuran-warga')">Batal</button>
+          <button type="submit" id="btn-save-edit-iuran" class="btn btn-primary">Simpan Perubahan</button>
         </div>
       </form>
     </div>
