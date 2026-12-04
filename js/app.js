@@ -3262,19 +3262,18 @@ END:VCALENDAR`;
     const tbody = document.getElementById("iuran-table-body");
     if (tbody) {
       if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 2rem; color: var(--text-muted);">Tidak ada data warga yang cocok dengan filter ini.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 2rem; color: var(--text-muted);">Tidak ada data warga yang cocok dengan filter ini.</td></tr>`;
       } else {
         tbody.innerHTML = filtered.map(r => {
           const lastPju = this.getLatestPaidMonthForWarga(r.warga.id, "pju");
           const lastAir = this.getLatestPaidMonthForWarga(r.warga.id, "air");
-          const pjuIsCurrent = lastPju === currentNowYM;
-          const airIsCurrent = lastAir === currentNowYM;
+          const lastPaid = [lastPju, lastAir].filter(Boolean).sort().reverse()[0] || "";
+          const isCurrent = lastPaid === currentNowYM;
 
-          const pjuBadge = `<span class="iuran-last-month ${pjuIsCurrent ? 'is-current' : 'is-overdue'}">${esc(lastPju ? this.formatPeriodeShort(lastPju) : 'Belum')}</span>`;
-          const airBadge = `<span class="iuran-last-month ${airIsCurrent ? 'is-current' : 'is-overdue'}">${esc(lastAir ? this.formatPeriodeShort(lastAir) : 'Belum')}</span>`;
+          const lastPaidBadge = `<span class="iuran-last-month ${isCurrent ? 'is-current' : 'is-overdue'}">${esc(lastPaid ? this.formatPeriodeShort(lastPaid) : 'Belum')}</span>`;
           const gabBadge = r.status === "lunas"
-            ? `<span class="badge badge-success">Lunas Penuh</span>`
-            : (r.status === "sebagian" ? `<span class="badge badge-warning">Sebagian</span>` : `<span class="badge badge-danger">Belum Lunas</span>`);
+            ? `<span class="badge badge-success">Lunas</span>`
+            : `<span class="badge badge-danger">Belum Lunas</span>`;
 
           const wIdAttr = esc(r.warga.id);
           const aksiHtml = canManage
@@ -3286,8 +3285,7 @@ END:VCALENDAR`;
           return `<tr>
             <td><strong>${esc(r.warga.blok)}</strong></td>
             <td>${esc(r.warga.namaKK)}</td>
-            <td style="text-align: center;">${pjuBadge}</td>
-            <td style="text-align: center;">${airBadge}</td>
+            <td style="text-align: center;">${lastPaidBadge}</td>
             <td style="text-align: center;">${gabBadge}</td>
             <td style="text-align: center;">${aksiHtml}</td>
           </tr>`;
