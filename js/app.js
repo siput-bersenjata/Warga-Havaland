@@ -50,6 +50,7 @@ const HavalandApp = {
     this.populateRumahDropdown();
     this.initAutocomplete();
     this.initDateInputs();
+    HavalandUtils.bindRupiahInputs(document);
 
     // Coba hubungkan ke Cloud Database Neon PostgreSQL & mulai sinkronisasi realtime
     this.fetchCloudData(false);
@@ -2703,7 +2704,7 @@ END:VCALENDAR`;
     document.getElementById("edit-trx-tanggal").value = t.tanggal;
     document.getElementById("edit-trx-jenis").value = t.jenis;
     document.getElementById("edit-trx-kategori").value = t.kategori;
-    document.getElementById("edit-trx-nominal").value = t.nominal;
+    document.getElementById("edit-trx-nominal").value = HavalandUtils.formatRupiahInputVal(t.nominal);
     document.getElementById("edit-trx-uraian").value = t.uraian;
     document.getElementById("edit-trx-metode").value = t.metode;
     document.getElementById("edit-trx-pj").value = t.pj;
@@ -2757,7 +2758,7 @@ END:VCALENDAR`;
     t.tanggal = tanggal;
     t.jenis = document.getElementById("edit-trx-jenis").value;
     t.kategori = document.getElementById("edit-trx-kategori").value.trim();
-    t.nominal = parseInt(document.getElementById("edit-trx-nominal").value, 10) || 0;
+    t.nominal = HavalandUtils.parseRupiahInput(document.getElementById("edit-trx-nominal").value);
     t.uraian = document.getElementById("edit-trx-uraian").value.trim();
     t.metode = document.getElementById("edit-trx-metode").value.trim();
     t.pj = document.getElementById("edit-trx-pj").value.trim();
@@ -2846,7 +2847,7 @@ END:VCALENDAR`;
     const tanggal = document.getElementById("new-trx-tanggal").value;
     const kategori = document.getElementById("new-trx-kategori").value;
     const uraian = document.getElementById("new-trx-uraian").value.trim();
-    const nominal = parseInt(document.getElementById("new-trx-nominal").value, 10);
+    const nominal = HavalandUtils.parseRupiahInput(document.getElementById("new-trx-nominal").value);
     const metode = document.getElementById("new-trx-metode").value;
     const pj = document.getElementById("new-trx-pj").value.trim();
     const bukti = document.getElementById("new-trx-bukti").value.trim() || "-";
@@ -3330,9 +3331,9 @@ END:VCALENDAR`;
     const r = rows.find(item => item.warga.id === wargaId) || {};
     const tarif = HavalandData.iuranTarif || { pjuNominal: 150000, airNominal: 200000 };
     document.getElementById("edit-iuran-pju-check").checked = Boolean(r.pjuLunas);
-    document.getElementById("edit-iuran-pju-nom").value = r.pjuNominal || tarif.pjuNominal;
+    document.getElementById("edit-iuran-pju-nom").value = HavalandUtils.formatRupiahInputVal(r.pjuNominal || tarif.pjuNominal);
     document.getElementById("edit-iuran-air-check").checked = Boolean(r.airLunas);
-    document.getElementById("edit-iuran-air-nom").value = r.airNominal || tarif.airNominal;
+    document.getElementById("edit-iuran-air-nom").value = HavalandUtils.formatRupiahInputVal(r.airNominal || tarif.airNominal);
   },
 
   async saveEditIuranWarga(event) {
@@ -3341,9 +3342,9 @@ END:VCALENDAR`;
     const wargaId = document.getElementById("edit-iuran-warga-id")?.value;
     const periode = document.getElementById("edit-iuran-bulan")?.value;
     const pjuLunas = document.getElementById("edit-iuran-pju-check").checked;
-    const pjuNom = parseInt(document.getElementById("edit-iuran-pju-nom").value || "0", 10);
+    const pjuNom = HavalandUtils.parseRupiahInput(document.getElementById("edit-iuran-pju-nom").value);
     const airLunas = document.getElementById("edit-iuran-air-check").checked;
-    const airNom = parseInt(document.getElementById("edit-iuran-air-nom").value || "0", 10);
+    const airNom = HavalandUtils.parseRupiahInput(document.getElementById("edit-iuran-air-nom").value);
 
     const btn = document.getElementById("btn-save-edit-iuran");
     if (btn) { btn.disabled = true; btn.textContent = "Menyimpan..."; }
@@ -3489,16 +3490,16 @@ END:VCALENDAR`;
     const tarif = HavalandData.iuranTarif || { pjuNominal: 150000, airNominal: 200000 };
     const pjuEl = document.getElementById("tarif-pju-nominal");
     const airEl = document.getElementById("tarif-air-nominal");
-    if (pjuEl) pjuEl.value = tarif.pjuNominal;
-    if (airEl) airEl.value = tarif.airNominal;
+    if (pjuEl) pjuEl.value = HavalandUtils.formatRupiahInputVal(tarif.pjuNominal);
+    if (airEl) airEl.value = HavalandUtils.formatRupiahInputVal(tarif.airNominal);
     this.openModal("modal-tarif-iuran");
   },
 
   async saveTarifIuran(event) {
     event.preventDefault();
     if (!HavalandAuth.isFinanceManager()) return;
-    const pjuNominal = parseInt(document.getElementById("tarif-pju-nominal")?.value || "0", 10);
-    const airNominal = parseInt(document.getElementById("tarif-air-nominal")?.value || "0", 10);
+    const pjuNominal = HavalandUtils.parseRupiahInput(document.getElementById("tarif-pju-nominal")?.value);
+    const airNominal = HavalandUtils.parseRupiahInput(document.getElementById("tarif-air-nominal")?.value);
     try {
       const token = HavalandAuth.getToken();
       const res = await fetch("/api/iuran", {

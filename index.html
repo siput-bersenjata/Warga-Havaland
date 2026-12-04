@@ -1296,7 +1296,7 @@
           <div class="modal-grid-2">
             <div class="form-group">
               <label class="form-label" for="new-trx-nominal">Nominal (Rp):</label>
-              <input type="number" id="new-trx-nominal" class="form-control" placeholder="Contoh: 350000" min="1" step="1" required>
+              <input type="text" inputmode="numeric" id="new-trx-nominal" class="form-control rupiah-input" placeholder="Contoh: Rp 350.000" required>
             </div>
             <div class="form-group">
               <label class="form-label" for="new-trx-metode">Metode Bayar:</label>
@@ -2196,7 +2196,7 @@
             </div>
             <div class="form-group">
               <label class="form-label" for="edit-trx-nominal">Nominal (Rp):</label>
-              <input type="number" id="edit-trx-nominal" class="form-control" min="1" step="1" required>
+              <input type="text" inputmode="numeric" id="edit-trx-nominal" class="form-control rupiah-input" placeholder="Contoh: Rp 350.000" required>
             </div>
           </div>
 
@@ -2502,11 +2502,11 @@
         <div class="modal-body" style="display: flex; flex-direction: column; gap: 0.9rem;">
           <div class="form-group">
             <label for="tarif-pju-nominal" class="form-label">Tarif Listrik PJU per Bulan (Rp)</label>
-            <input type="number" id="tarif-pju-nominal" class="form-control" required min="0" step="1000" placeholder="150000">
+            <input type="text" inputmode="numeric" id="tarif-pju-nominal" class="form-control rupiah-input" required placeholder="Contoh: Rp 150.000">
           </div>
           <div class="form-group">
             <label for="tarif-air-nominal" class="form-label">Tarif Air per Bulan (Rp)</label>
-            <input type="number" id="tarif-air-nominal" class="form-control" required min="0" step="1000" placeholder="200000">
+            <input type="text" inputmode="numeric" id="tarif-air-nominal" class="form-control rupiah-input" required placeholder="Contoh: Rp 200.000">
           </div>
         </div>
         <div class="modal-footer">
@@ -2538,14 +2538,14 @@
               <input type="checkbox" id="edit-iuran-pju-check">
               <span><strong>Listrik PJU</strong> Lunas</span>
             </label>
-            <input type="number" id="edit-iuran-pju-nom" class="form-control" min="0" step="1000" placeholder="Nominal PJU (Rp)">
+            <input type="text" inputmode="numeric" id="edit-iuran-pju-nom" class="form-control rupiah-input" placeholder="Contoh: Rp 150.000">
           </div>
           <div class="iuran-edit-item-box">
             <label class="iuran-check-label">
               <input type="checkbox" id="edit-iuran-air-check">
               <span><strong>Air</strong> Lunas</span>
             </label>
-            <input type="number" id="edit-iuran-air-nom" class="form-control" min="0" step="1000" placeholder="Nominal Air (Rp)">
+            <input type="text" inputmode="numeric" id="edit-iuran-air-nom" class="form-control rupiah-input" placeholder="Contoh: Rp 200.000">
           </div>
         </div>
         <div class="modal-footer">

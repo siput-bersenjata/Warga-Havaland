@@ -14,6 +14,38 @@ const HavalandUtils = {
     }).format(amount);
   },
 
+  // Format nilai input nominal menjadi "Rp 150.000" dengan titik pemisah ribuan
+  formatRupiahInputVal(val) {
+    const digits = String(val ?? "").replace(/[^0-9]/g, "");
+    if (!digits) return "";
+    const num = parseInt(digits, 10);
+    if (isNaN(num)) return "";
+    return "Rp " + num.toLocaleString("id-ID");
+  },
+
+  // Parse input "Rp 150.000" kembali menjadi integer 150000
+  parseRupiahInput(val) {
+    const digits = String(val ?? "").replace(/[^0-9]/g, "");
+    if (!digits) return 0;
+    const num = parseInt(digits, 10);
+    return isNaN(num) ? 0 : num;
+  },
+
+  // Pasang auto-format Rupiah live pada elemen input
+  bindRupiahInputs(root = document) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll(".rupiah-input").forEach((el) => {
+      if (el.dataset.rupiahBound === "1") return;
+      el.dataset.rupiahBound = "1";
+      el.addEventListener("input", () => {
+        const formatted = HavalandUtils.formatRupiahInputVal(el.value);
+        if (el.value !== formatted) {
+          el.value = formatted;
+        }
+      });
+    });
+  },
+
   // Format tanggal lengkap Bahasa Indonesia
   formatTanggal(dateStr) {
     if (!dateStr) return "-";
