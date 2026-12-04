@@ -38,7 +38,7 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    const { transaksi, aspirasi, warga, kegiatan, kontak, usulanIde, slides, rekeningKas } = await store.getAllData();
+    const { transaksi, aspirasi, warga, kegiatan, kontak, usulanIde, slides, rekeningKas, iuranBulanan, iuranTarif } = await store.getAllData();
 
     let totalMasuk = 0;
     let totalKeluar = 0;
@@ -60,6 +60,8 @@ module.exports = async function handler(req, res) {
       usulanIde,
       slides,
       rekeningKas,
+      iuranBulanan,
+      iuranTarif,
       kasSummary: {
         saldoSaatIni: totalMasuk - totalKeluar,
         pemasukanBulanIni: totalMasuk,

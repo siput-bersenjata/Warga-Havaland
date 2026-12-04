@@ -18,6 +18,8 @@ const HavalandApp = {
   currentFilterPeriode: "semua",
   filterCustomStartDate: "",
   filterCustomEndDate: "",
+  currentIuranPeriode: "",
+  currentIuranStatusFilter: "semua",
   isCloudConnected: false,
   cloudDataVersion: null,
   _isMutatingCloud: false,
@@ -355,12 +357,19 @@ const HavalandApp = {
         HavalandData.profile.rekeningKas = { ...HavalandData.profile.rekeningKas, ...data.rekeningKas };
         this.syncRekeningInfo();
       }
+      if (Array.isArray(data.iuranBulanan)) {
+        HavalandData.iuranBulanan = data.iuranBulanan;
+      }
+      if (data.iuranTarif) {
+        HavalandData.iuranTarif = data.iuranTarif;
+      }
 
       this.renderKPIs();
       this.renderMiniChart();
       this.renderExpenseAllocations();
       this.renderBerandaHighlights();
       this.filterTransaksi();
+      this.renderIuranBulanan();
       this.renderKegiatan(this.currentKegiatanFilter || "semua");
       this.filterWarga();
       this.renderKontak();
@@ -874,9 +883,12 @@ const HavalandApp = {
     }
   },
 
-  // Router Navigasi Tab (5 Tab Utama + backward-compatible #kas & #rincian)
+  // Router Navigasi Tab (6 Tab Utama + backward-compatible #kas & #rincian)
   navigate(tabName, updateHash = true) {
-    if (!["beranda", "keuangan", "kas", "rincian", "kegiatan", "warga", "kontak"].includes(tabName)) return;
+    if (!["beranda", "keuangan", "iuran", "kas", "rincian", "kegiatan", "warga", "kontak"].includes(tabName)) return;
+    if (tabName === "iuran") {
+      this.renderIuranBulanan();
+    }
 
     const hashTarget = tabName;
     if (tabName === "kas") {
@@ -3086,6 +3098,355 @@ END:VCALENDAR`;
     }
 
     this.renderBlokRecommendations("", "semua");
+  },
+
+  // =========================================================================
+  // CEK IURAN BULANAN (LISTRIK PJU & AIR) TERINTEGRASI
+  // =========================================================================
+  getDefaultIuranPeriode() {
+    const ref = this.getEffectiveDate();
+    return `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, "0")}`;
+  },
+
+  setIuranPeriode(periode) {
+    if (/^\d{4}-\d{2}$/.test(String(periode || ""))) {
+      this.currentIuranPeriode = periode;
+      this.renderIuranBulanan();
+    }
+  },
+
+  setIuranPeriodePreset(preset) {
+    const ref = this.getEffectiveDate();
+    const d = preset === "bulan-kemarin"
+      ? new Date(ref.getFullYear(), ref.getMonth() - 1, 1)
+      : new Date(ref.getFullYear(), ref.getMonth(), 1);
+    const val = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    this.currentIuranPeriode = val;
+    const inp = document.getElementById("iuran-periode-input");
+    if (inp) inp.value = val;
+    this.renderIuranBulanan();
+  },
+
+  setIuranStatusFilter(status) {
+    this.currentIuranStatusFilter = status || "semua";
+    document.querySelectorAll("#iuran-status-pills .pill-btn").forEach(btn => {
+      btn.classList.toggle("active", btn.getAttribute("data-iuran-status") === this.currentIuranStatusFilter);
+    });
+    this.renderIuranBulanan();
+  },
+
+  formatPeriodeBulanLabel(ym) {
+    const m = String(ym || "").match(/^(\d{4})-(\d{2})$/);
+    if (!m) return ym || "-";
+    const bulan = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+    const idx = parseInt(m[2], 10) - 1;
+    return `${bulan[idx] || m[2]} ${m[1]}`;
+  },
+
+  getIuranRowsForPeriode(periode) {
+    const wargaList = Array.isArray(HavalandData.warga) ? HavalandData.warga : [];
+    const records = Array.isArray(HavalandData.iuranBulanan) ? HavalandData.iuranBulanan : [];
+    const byWarga = new Map();
+    records.forEach(r => {
+      if (r && r.periode === periode) byWarga.set(r.wargaId, r);
+    });
+    return wargaList.map(w => {
+      const rec = byWarga.get(w.id) || {};
+      const pjuLunas = Boolean(rec.pjuLunas);
+      const airLunas = Boolean(rec.airLunas);
+      const status = (pjuLunas && airLunas) ? "lunas" : ((pjuLunas || airLunas) ? "sebagian" : "belum");
+      return {
+        warga: w,
+        pjuLunas,
+        pjuNominal: Number(rec.pjuNominal) || 0,
+        pjuTgl: rec.pjuTgl || "",
+        airLunas,
+        airNominal: Number(rec.airNominal) || 0,
+        airTgl: rec.airTgl || "",
+        status
+      };
+    });
+  },
+
+  renderIuranBulanan() {
+    if (!this.currentIuranPeriode) {
+      this.currentIuranPeriode = this.getDefaultIuranPeriode();
+    }
+    const periode = this.currentIuranPeriode;
+    const inp = document.getElementById("iuran-periode-input");
+    if (inp && inp.value !== periode) inp.value = periode;
+
+    const tarif = HavalandData.iuranTarif || { pjuNominal: 150000, airNominal: 200000 };
+    const tarifEl = document.getElementById("iuran-tarif-info-badge");
+    if (tarifEl) {
+      tarifEl.textContent = `Tarif: PJU ${HavalandUtils.formatRupiah(tarif.pjuNominal)} | Air ${HavalandUtils.formatRupiah(tarif.airNominal)}`;
+    }
+
+    const allRows = this.getIuranRowsForPeriode(periode);
+    let lunasCount = 0;
+    let belumPju = 0;
+    let belumAir = 0;
+    let totalTerkumpul = 0;
+    allRows.forEach(r => {
+      if (r.status === "lunas") lunasCount++;
+      if (!r.pjuLunas) belumPju++;
+      if (!r.airLunas) belumAir++;
+      if (r.pjuLunas) totalTerkumpul += (r.pjuNominal || tarif.pjuNominal);
+      if (r.airLunas) totalTerkumpul += (r.airNominal || tarif.airNominal);
+    });
+
+    const elLunas = document.getElementById("iuran-kpi-lunas");
+    const elBelumPju = document.getElementById("iuran-kpi-belum-pju");
+    const elBelumAir = document.getElementById("iuran-kpi-belum-air");
+    const elTotal = document.getElementById("iuran-kpi-total");
+    if (elLunas) elLunas.textContent = `${lunasCount} / ${allRows.length} KK`;
+    if (elBelumPju) elBelumPju.textContent = `${belumPju} KK`;
+    if (elBelumAir) elBelumAir.textContent = `${belumAir} KK`;
+    if (elTotal) elTotal.textContent = HavalandUtils.formatRupiah(totalTerkumpul);
+
+    const q = (document.getElementById("iuran-search")?.value || "").toLowerCase().trim();
+    const statusFilter = this.currentIuranStatusFilter || "semua";
+    const filtered = allRows.filter(r => {
+      const matchSearch = !q ||
+        String(r.warga.blok || "").toLowerCase().includes(q) ||
+        String(r.warga.namaKK || "").toLowerCase().includes(q);
+      const matchStatus = statusFilter === "semua" || r.status === statusFilter;
+      return matchSearch && matchStatus;
+    });
+
+    const canManage = typeof HavalandAuth !== "undefined" && HavalandAuth.isFinanceManager();
+    const esc = (s) => HavalandUtils.escapeHtml(s);
+
+    const tbody = document.getElementById("iuran-table-body");
+    if (tbody) {
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 2rem; color: var(--text-muted);">Tidak ada data warga yang cocok dengan filter ini.</td></tr>`;
+      } else {
+        tbody.innerHTML = filtered.map(r => {
+          const pjuBadge = r.pjuLunas
+            ? `<span class="badge badge-success">Lunas</span><div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">${esc(HavalandUtils.formatISODateShort(r.pjuTgl))}</div>`
+            : `<span class="badge badge-danger">Belum</span>`;
+          const airBadge = r.airLunas
+            ? `<span class="badge badge-success">Lunas</span><div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">${esc(HavalandUtils.formatISODateShort(r.airTgl))}</div>`
+            : `<span class="badge badge-danger">Belum</span>`;
+          const gabBadge = r.status === "lunas"
+            ? `<span class="badge badge-success">Lunas Penuh</span>`
+            : (r.status === "sebagian" ? `<span class="badge badge-warning">Sebagian</span>` : `<span class="badge badge-danger">Belum Lunas</span>`);
+
+          const wIdAttr = esc(r.warga.id);
+          const aksiHtml = canManage
+            ? `<div class="iuran-actions-cell">
+                 <button type="button" class="btn btn-sm ${r.pjuLunas ? 'btn-secondary' : 'btn-primary'}" onclick="HavalandApp.toggleIuranLunas('${wIdAttr}', 'pju', ${!r.pjuLunas})">${r.pjuLunas ? 'Batal PJU' : 'Lunas PJU'}</button>
+                 <button type="button" class="btn btn-sm ${r.airLunas ? 'btn-secondary' : 'btn-primary'}" onclick="HavalandApp.toggleIuranLunas('${wIdAttr}', 'air', ${!r.airLunas})">${r.airLunas ? 'Batal Air' : 'Lunas Air'}</button>
+               </div>`
+            : (r.status === "lunas"
+              ? `<span style="font-size:0.78rem;color:var(--text-muted);">Sudah Lunas</span>`
+              : `<button type="button" class="btn btn-whatsapp btn-sm" onclick="HavalandApp.konfirmasiIuranBulanWA('${wIdAttr}')">Konfirmasi WA</button>`);
+
+          return `<tr>
+            <td><strong>${esc(r.warga.blok)}</strong></td>
+            <td>${esc(r.warga.namaKK)}</td>
+            <td>${pjuBadge}</td>
+            <td>${airBadge}</td>
+            <td>${gabBadge}</td>
+            <td style="text-align: center;">${aksiHtml}</td>
+          </tr>`;
+        }).join("");
+      }
+    }
+
+    const mob = document.getElementById("iuran-mobile-stream");
+    if (mob) {
+      if (filtered.length === 0) {
+        mob.innerHTML = `<div class="card" style="text-align:center;color:var(--text-muted);">Tidak ada data warga yang cocok dengan filter ini.</div>`;
+      } else {
+        mob.innerHTML = filtered.map(r => {
+          const wIdAttr = esc(r.warga.id);
+          const gabBadge = r.status === "lunas"
+            ? `<span class="badge badge-success">Lunas Penuh</span>`
+            : (r.status === "sebagian" ? `<span class="badge badge-warning">Sebagian</span>` : `<span class="badge badge-danger">Belum Lunas</span>`);
+          const aksiHtml = canManage
+            ? `<div class="iuran-actions-cell" style="margin-top:0.65rem;justify-content:flex-start;">
+                 <button type="button" class="btn btn-sm ${r.pjuLunas ? 'btn-secondary' : 'btn-primary'}" onclick="HavalandApp.toggleIuranLunas('${wIdAttr}', 'pju', ${!r.pjuLunas})">${r.pjuLunas ? 'Batal PJU' : 'Lunas PJU'}</button>
+                 <button type="button" class="btn btn-sm ${r.airLunas ? 'btn-secondary' : 'btn-primary'}" onclick="HavalandApp.toggleIuranLunas('${wIdAttr}', 'air', ${!r.airLunas})">${r.airLunas ? 'Batal Air' : 'Lunas Air'}</button>
+               </div>`
+            : (r.status === "lunas" ? "" : `<div style="margin-top:0.65rem;"><button type="button" class="btn btn-whatsapp btn-sm" onclick="HavalandApp.konfirmasiIuranBulanWA('${wIdAttr}')">Konfirmasi WA</button></div>`);
+
+          return `<div class="card trx-mobile-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+              <strong>Blok ${esc(r.warga.blok)} - ${esc(r.warga.namaKK)}</strong>
+              ${gabBadge}
+            </div>
+            <div style="display:flex;gap:0.75rem;margin-top:0.5rem;font-size:0.82rem;flex-wrap:wrap;">
+              <span>Listrik PJU: <strong class="${r.pjuLunas ? 'text-masuk' : 'text-keluar'}">${r.pjuLunas ? 'Lunas' : 'Belum'}</strong></span>
+              <span>Air: <strong class="${r.airLunas ? 'text-masuk' : 'text-keluar'}">${r.airLunas ? 'Lunas' : 'Belum'}</strong></span>
+            </div>
+            ${aksiHtml}
+          </div>`;
+        }).join("");
+      }
+    }
+  },
+
+  async toggleIuranLunas(wargaId, jenis, lunas) {
+    if (!HavalandAuth.isFinanceManager()) {
+      HavalandUtils.showToast("Akses Terbatas", "Hanya Admin RT atau Bendahara RT yang dapat mengubah status iuran.", "error");
+      return;
+    }
+    const periode = this.currentIuranPeriode || this.getDefaultIuranPeriode();
+    try {
+      const token = HavalandAuth.getToken();
+      const res = await fetch("/api/iuran", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ periode, wargaId, jenis, lunas })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || json.message || "Gagal memperbarui status iuran.");
+      }
+
+      if (!Array.isArray(HavalandData.iuranBulanan)) HavalandData.iuranBulanan = [];
+      const idx = HavalandData.iuranBulanan.findIndex(x => x.id === json.data.id);
+      if (idx >= 0) HavalandData.iuranBulanan[idx] = json.data;
+      else HavalandData.iuranBulanan.push(json.data);
+
+      const expectedTrxId = `TRX-IUR-${periode.replace("-", "")}-${wargaId}-${jenis.toUpperCase()}`;
+      if (lunas && json.trxId) {
+        const w = (HavalandData.warga || []).find(item => item.id === wargaId) || {};
+        const nom = jenis === "pju" ? json.data.pjuNominal : json.data.airNominal;
+        const tgl = jenis === "pju" ? json.data.pjuTgl : json.data.airTgl;
+        const labelJenis = jenis === "pju" ? "Listrik PJU" : "Air";
+        const newTrx = this.normalizeTransaksi({
+          id: json.trxId,
+          tanggal: tgl || this.getLocalTodayISO(),
+          jenis: "masuk",
+          kategori: "Iuran Warga",
+          uraian: `Iuran ${labelJenis} (${periode}) - Blok ${w.blok || ""} (${w.namaKK || ""})`,
+          nominal: nom,
+          metode: "Transfer / Kas RT",
+          pj: HavalandAuth.getCurrentUser()?.nama || "Bendahara RT",
+          bukti: "-",
+          status: "Terverifikasi"
+        });
+        const tIdx = HavalandData.transaksi.findIndex(t => t.id === json.trxId);
+        if (tIdx >= 0) HavalandData.transaksi[tIdx] = newTrx;
+        else HavalandData.transaksi.unshift(newTrx);
+      } else {
+        HavalandData.transaksi = (HavalandData.transaksi || []).filter(t => t.id !== expectedTrxId);
+      }
+
+      if (json.version) this.lastDataVersion = json.version;
+      this.sortTransaksiList();
+      this.recalculateSummary();
+      this.renderKPIs();
+      this.renderMiniChart();
+      this.renderExpenseAllocations();
+      this.renderBerandaHighlights();
+      this.filterTransaksi();
+      this.renderIuranBulanan();
+      HavalandUtils.showToast("Tersimpan", json.message || "Status iuran diperbarui & disinkronkan ke Buku Kas.", "success");
+    } catch (err) {
+      HavalandUtils.showToast("Gagal", err.message || "Gagal memperbarui status iuran.", "error");
+    }
+  },
+
+  async copyRekapIuranWA(triggerBtn = null) {
+    const periode = this.currentIuranPeriode || this.getDefaultIuranPeriode();
+    const rows = this.getIuranRowsForPeriode(periode);
+    const belumRows = rows.filter(r => r.status !== "lunas");
+    const lunasCount = rows.length - belumRows.length;
+    const periodeLabel = this.formatPeriodeBulanLabel(periode);
+
+    const lines = [
+      `*REKAP IURAN LISTRIK PJU & AIR HAVALAND (RT 04 / RW 08)*`,
+      `*Periode:* ${periodeLabel}`,
+      `*Status:* ${lunasCount} dari ${rows.length} KK Lunas Penuh`,
+      ""
+    ];
+    if (belumRows.length === 0) {
+      lines.push("Alhamdulillah seluruh warga sudah lunas Listrik PJU & Air pada periode ini.");
+    } else {
+      lines.push(`*Daftar Belum Lunas (${belumRows.length} KK):*`);
+      belumRows.forEach((r, idx) => {
+        const kurang = [];
+        if (!r.pjuLunas) kurang.push("Listrik PJU");
+        if (!r.airLunas) kurang.push("Air");
+        lines.push(`${idx + 1}. Blok ${r.warga.blok} (${r.warga.namaKK}) - Belum: ${kurang.join(" & ")}`);
+      });
+    }
+    const portalBase = (typeof window !== "undefined" && window.location && window.location.origin && !window.location.origin.startsWith("file"))
+      ? window.location.origin
+      : "https://warga-havaland.vercel.app";
+    lines.push("", `Cek detail iuran: ${portalBase}/#iuran`);
+
+    const ok = await HavalandUtils.copyTextToClipboard(lines.join("\n"));
+    if (!ok) {
+      HavalandUtils.showToast("Gagal", "Clipboard diblokir browser.", "error");
+      return;
+    }
+    if (triggerBtn) {
+      const labelEl = triggerBtn.querySelector(".copy-wa-label");
+      if (labelEl) {
+        labelEl.textContent = "Tersalin!";
+        setTimeout(() => { labelEl.textContent = "Copy Rekap WA"; }, 2000);
+      }
+    }
+    HavalandUtils.showToast("Rekap WA Disalin", `Rekap iuran ${periodeLabel} siap di-paste ke grup WhatsApp.`, "success");
+  },
+
+  konfirmasiIuranBulanWA(wargaId) {
+    const periode = this.currentIuranPeriode || this.getDefaultIuranPeriode();
+    const rows = this.getIuranRowsForPeriode(periode);
+    const row = rows.find(r => r.warga.id === wargaId);
+    if (!row) return;
+    const kurang = [];
+    const tarif = HavalandData.iuranTarif || { pjuNominal: 150000, airNominal: 200000 };
+    let total = 0;
+    if (!row.pjuLunas) { kurang.push("Listrik PJU"); total += tarif.pjuNominal; }
+    if (!row.airLunas) { kurang.push("Air"); total += tarif.airNominal; }
+    const msg = `Halo Bendahara RT 04 Havaland, saya ingin konfirmasi pembayaran iuran ${kurang.join(" & ")} periode ${this.formatPeriodeBulanLabel(periode)} untuk Blok ${row.warga.blok} (${row.warga.namaKK}) sebesar ${HavalandUtils.formatRupiah(total)}.`;
+    window.open(`https://wa.me/6282165778899?text=${encodeURIComponent(msg)}`, "_blank");
+  },
+
+  openTarifIuranModal() {
+    if (!HavalandAuth.isFinanceManager()) return;
+    const tarif = HavalandData.iuranTarif || { pjuNominal: 150000, airNominal: 200000 };
+    const pjuEl = document.getElementById("tarif-pju-nominal");
+    const airEl = document.getElementById("tarif-air-nominal");
+    if (pjuEl) pjuEl.value = tarif.pjuNominal;
+    if (airEl) airEl.value = tarif.airNominal;
+    this.openModal("modal-tarif-iuran");
+  },
+
+  async saveTarifIuran(event) {
+    event.preventDefault();
+    if (!HavalandAuth.isFinanceManager()) return;
+    const pjuNominal = parseInt(document.getElementById("tarif-pju-nominal")?.value || "0", 10);
+    const airNominal = parseInt(document.getElementById("tarif-air-nominal")?.value || "0", 10);
+    try {
+      const token = HavalandAuth.getToken();
+      const res = await fetch("/api/iuran", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ action: "tarif", pjuNominal, airNominal })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || "Gagal menyimpan tarif.");
+      HavalandData.iuranTarif = json.tarif;
+      if (json.version) this.lastDataVersion = json.version;
+      this.closeModal("modal-tarif-iuran");
+      this.renderIuranBulanan();
+      HavalandUtils.showToast("Tarif Disimpan", "Tarif Listrik PJU & Air berhasil diperbarui.", "success");
+    } catch (err) {
+      HavalandUtils.showToast("Gagal", err.message || "Gagal menyimpan tarif.", "error");
+    }
   },
 
   openCekIuranModal() {

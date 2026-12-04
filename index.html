@@ -56,6 +56,10 @@
           <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
           <span>Keuangan</span>
         </button>
+        <button type="button" class="nav-link" data-nav="iuran" onclick="HavalandApp.navigate('iuran')">
+          <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+          <span>Cek Iuran</span>
+        </button>
         <button type="button" class="nav-link" data-nav="kegiatan" onclick="HavalandApp.navigate('kegiatan')">
           <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
           <span>Agenda</span>
@@ -105,6 +109,10 @@
     <button type="button" class="bottom-nav-item" data-bottom-nav="keuangan" onclick="HavalandApp.navigate('keuangan')">
       <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
       <span>Keuangan</span>
+    </button>
+    <button type="button" class="bottom-nav-item" data-bottom-nav="iuran" onclick="HavalandApp.navigate('iuran')">
+      <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+      <span>Cek Iuran</span>
     </button>
     <button type="button" class="bottom-nav-item" data-bottom-nav="kegiatan" onclick="HavalandApp.navigate('kegiatan')">
       <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
@@ -546,6 +554,103 @@
         <div id="trx-mobile-stream" class="mobile-transaction-list">
           <!-- Dynamically populated mobile cards -->
         </div>
+      </div>
+    </section>
+
+    <!-- =======================================================================
+         TAB 2B: CEK IURAN BULANAN (LISTRIK PJU & AIR) TERINTEGRASI
+         ======================================================================= -->
+    <section id="view-iuran" class="tab-view">
+      <div class="section-header">
+        <div>
+          <h1 class="section-title text-3d">Cek Iuran Bulanan (Listrik PJU & Air)</h1>
+          <p class="section-subtitle">Pantau status pelunasan iuran Listrik PJU & Air per warga, terhubung otomatis ke Buku Kas RT 04</p>
+        </div>
+        <div class="header-action-group">
+          <button type="button" id="btn-copy-rekap-iuran-wa" class="btn btn-whatsapp btn-sm no-print" onclick="HavalandApp.copyRekapIuranWA(this)">
+            <svg class="btn-icon-svg" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24" width="15" height="15"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/></svg>
+            <span class="copy-wa-label">Copy Rekap WA</span>
+          </button>
+          <button type="button" id="btn-atur-tarif-iuran" class="btn btn-secondary btn-sm finance-only-btn no-print" style="display: none;" onclick="HavalandApp.openTarifIuranModal()">
+            Atur Tarif PJU & Air
+          </button>
+        </div>
+      </div>
+
+      <!-- KPI Summary Cards -->
+      <div class="iuran-kpi-grid">
+        <div class="card card-accent-emerald iuran-kpi-card">
+          <div class="iuran-kpi-label">Lunas Penuh (PJU + Air)</div>
+          <div class="iuran-kpi-value text-masuk tabular-nums" id="iuran-kpi-lunas">0 / 0 KK</div>
+        </div>
+        <div class="card card-accent-amber iuran-kpi-card">
+          <div class="iuran-kpi-label">Belum Lunas Listrik PJU</div>
+          <div class="iuran-kpi-value text-keluar tabular-nums" id="iuran-kpi-belum-pju">0 KK</div>
+        </div>
+        <div class="card card-accent-cobalt iuran-kpi-card">
+          <div class="iuran-kpi-label">Belum Lunas Air</div>
+          <div class="iuran-kpi-value text-keluar tabular-nums" id="iuran-kpi-belum-air">0 KK</div>
+        </div>
+        <div class="card card-accent-emerald iuran-kpi-card">
+          <div class="iuran-kpi-label">Terkumpul Periode Ini</div>
+          <div class="iuran-kpi-value text-masuk tabular-nums" id="iuran-kpi-total">Rp 0</div>
+        </div>
+      </div>
+
+      <!-- Filter & Period Toolbar -->
+      <div class="card card-accent-cobalt toolbar-card" style="margin-bottom: 1.25rem;">
+        <div class="toolbar-top-actions">
+          <div class="date-preset-header">
+            <label for="iuran-periode-input" class="date-preset-label">Bulan:</label>
+            <input type="month" id="iuran-periode-input" class="filter-date-input" onchange="HavalandApp.setIuranPeriode(this.value)">
+            <div class="filter-pills" id="iuran-periode-pills">
+              <button type="button" class="pill-btn" onclick="HavalandApp.setIuranPeriodePreset('bulan-ini')">Bulan Ini</button>
+              <button type="button" class="pill-btn" onclick="HavalandApp.setIuranPeriodePreset('bulan-kemarin')">Bulan Kemarin</button>
+            </div>
+          </div>
+          <div class="iuran-tarif-info" id="iuran-tarif-info-badge">Tarif: PJU Rp 150.000 | Air Rp 200.000</div>
+        </div>
+
+        <div class="toolbar-layout">
+          <div class="search-box">
+            <svg class="search-icon" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            <label for="iuran-search" class="sr-only">Cari warga</label>
+            <input type="text" id="iuran-search" class="search-input" placeholder="Cari blok atau nama KK..." oninput="HavalandApp.renderIuranBulanan()">
+          </div>
+
+          <div class="filter-pills" id="iuran-status-pills">
+            <button type="button" class="pill-btn active" data-iuran-status="semua" onclick="HavalandApp.setIuranStatusFilter('semua')">Semua</button>
+            <button type="button" class="pill-btn" data-iuran-status="belum" onclick="HavalandApp.setIuranStatusFilter('belum')">Belum Lunas</button>
+            <button type="button" class="pill-btn" data-iuran-status="sebagian" onclick="HavalandApp.setIuranStatusFilter('sebagian')">Sebagian</button>
+            <button type="button" class="pill-btn" data-iuran-status="lunas" onclick="HavalandApp.setIuranStatusFilter('lunas')">Lunas Penuh</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Desktop Table -->
+      <div class="card desktop-table-container" style="padding: 0; overflow: hidden; margin-bottom: 2rem;">
+        <div class="table-responsive">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>Blok</th>
+                <th>Nama Warga / KK</th>
+                <th>Listrik PJU</th>
+                <th>Air</th>
+                <th>Status Gabungan</th>
+                <th style="text-align: center;">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="iuran-table-body">
+              <!-- Populated dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Mobile Card Stream -->
+      <div id="iuran-mobile-stream" class="mobile-transaction-list">
+        <!-- Populated dynamically -->
       </div>
     </section>
 
@@ -2379,6 +2484,34 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" onclick="HavalandApp.closeModal('modal-edit-rekening')">Batal</button>
           <button type="submit" id="btn-save-rekening" class="btn btn-primary">Simpan Rekening</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Atur Tarif Iuran PJU & Air (Khusus Admin / Bendahara RT) -->
+  <div id="modal-tarif-iuran" class="modal-overlay" onclick="HavalandApp.handleBackdropClick(event, 'modal-tarif-iuran')">
+    <div class="modal-container">
+      <div class="modal-header">
+        <h3>Atur Tarif Iuran Bulanan</h3>
+        <button type="button" class="icon-btn" onclick="HavalandApp.closeModal('modal-tarif-iuran')" aria-label="Tutup">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <form onsubmit="HavalandApp.saveTarifIuran(event)">
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 0.9rem;">
+          <div class="form-group">
+            <label for="tarif-pju-nominal" class="form-label">Tarif Listrik PJU per Bulan (Rp)</label>
+            <input type="number" id="tarif-pju-nominal" class="form-control" required min="0" step="1000" placeholder="150000">
+          </div>
+          <div class="form-group">
+            <label for="tarif-air-nominal" class="form-label">Tarif Air per Bulan (Rp)</label>
+            <input type="number" id="tarif-air-nominal" class="form-control" required min="0" step="1000" placeholder="200000">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="HavalandApp.closeModal('modal-tarif-iuran')">Batal</button>
+          <button type="submit" id="btn-save-tarif-iuran" class="btn btn-primary">Simpan Tarif</button>
         </div>
       </form>
     </div>
