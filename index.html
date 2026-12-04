@@ -791,7 +791,7 @@
                 Kemarin</button>
             </div>
           </div>
-          <div class="iuran-tarif-info" id="iuran-tarif-info-badge">Tarif: PJU Rp 150.000 | Air Rp 200.000</div>
+          <div class="iuran-tarif-info" id="iuran-tarif-info-badge">Tarif PJU & Air: Rp 30.000 / bulan</div>
         </div>
 
         <div class="toolbar-layout">
@@ -3072,14 +3072,9 @@
       <form onsubmit="HavalandApp.saveTarifIuran(event)">
         <div class="modal-body" style="display: flex; flex-direction: column; gap: 0.9rem;">
           <div class="form-group">
-            <label for="tarif-pju-nominal" class="form-label">Tarif Listrik PJU per Bulan (Rp)</label>
+            <label for="tarif-pju-nominal" class="form-label">Tarif Iuran Listrik PJU & Air per Bulan (Rp)</label>
             <input type="text" inputmode="numeric" id="tarif-pju-nominal" class="form-control rupiah-input" required
-              placeholder="Contoh: Rp 150.000">
-          </div>
-          <div class="form-group">
-            <label for="tarif-air-nominal" class="form-label">Tarif Air per Bulan (Rp)</label>
-            <input type="text" inputmode="numeric" id="tarif-air-nominal" class="form-control rupiah-input" required
-              placeholder="Contoh: Rp 200.000">
+              placeholder="Contoh: Rp 30.000">
           </div>
         </div>
         <div class="modal-footer">
@@ -3115,18 +3110,10 @@
           <div class="iuran-edit-item-box">
             <label class="iuran-check-label">
               <input type="checkbox" id="edit-iuran-pju-check">
-              <span><strong>Listrik PJU</strong> Lunas</span>
+              <span><strong>Listrik PJU & Air</strong> Lunas</span>
             </label>
             <input type="text" inputmode="numeric" id="edit-iuran-pju-nom" class="form-control rupiah-input"
-              placeholder="Contoh: Rp 150.000">
-          </div>
-          <div class="iuran-edit-item-box">
-            <label class="iuran-check-label">
-              <input type="checkbox" id="edit-iuran-air-check">
-              <span><strong>Air</strong> Lunas</span>
-            </label>
-            <input type="text" inputmode="numeric" id="edit-iuran-air-nom" class="form-control rupiah-input"
-              placeholder="Contoh: Rp 200.000">
+              placeholder="Contoh: Rp 30.000">
           </div>
         </div>
         <div class="modal-footer">

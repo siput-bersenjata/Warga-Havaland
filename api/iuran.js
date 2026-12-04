@@ -72,23 +72,22 @@ module.exports = async function handler(req, res) {
 
       if (body.action === 'tarif') {
         const saved = await store.updateIuranTarif({
-          pjuNominal: body.pjuNominal,
-          airNominal: body.airNominal
+          nominal: body.nominal ?? body.pjuNominal
         });
         return res.status(200).json({
           success: true,
           version: saved.version,
           tarif: saved.data,
-          message: 'Tarif iuran PJU & Air berhasil diperbarui.'
+          message: 'Tarif iuran Listrik PJU & Air berhasil diperbarui.'
         });
       }
 
-      const { periode, wargaId, jenis, lunas, nominal, tanggal } = body;
+      const { periode, wargaId, jenis = 'gabungan', lunas, nominal, tanggal } = body;
       if (!/^\d{4}-\d{2}$/.test(String(periode || ''))) {
         return safeErrorResponse(res, 400, 'Format periode harus YYYY-MM.');
       }
-      if (!wargaId || !['pju', 'air'].includes(jenis)) {
-        return safeErrorResponse(res, 400, 'Parameter wargaId dan jenis (pju/air) wajib valid.');
+      if (!wargaId) {
+        return safeErrorResponse(res, 400, 'Parameter wargaId wajib diisi.');
       }
 
       const result = await store.toggleIuranStatus({
@@ -106,7 +105,7 @@ module.exports = async function handler(req, res) {
         version: result.version,
         data: result.data,
         trxId: result.trxId,
-        message: `Status iuran ${jenis === 'pju' ? 'Listrik PJU' : 'Air'} berhasil diperbarui.`
+        message: 'Status iuran Listrik PJU & Air berhasil diperbarui.'
       });
     } catch (error) {
       return safeErrorResponse(res, 500, 'Gagal memperbarui status iuran.', error);

@@ -3217,10 +3217,11 @@ END:VCALENDAR`;
     const inp = document.getElementById("iuran-periode-input");
     if (inp && inp.value !== periode) inp.value = periode;
 
-    const tarif = HavalandData.iuranTarif || { pjuNominal: 150000, airNominal: 200000 };
+    const tarif = HavalandData.iuranTarif || { nominal: 30000 };
+    const tarifNom = Number(tarif.nominal ?? tarif.pjuNominal) || 30000;
     const tarifEl = document.getElementById("iuran-tarif-info-badge");
     if (tarifEl) {
-      tarifEl.textContent = `Tarif: PJU ${HavalandUtils.formatRupiah(tarif.pjuNominal)} | Air ${HavalandUtils.formatRupiah(tarif.airNominal)}`;
+      tarifEl.textContent = `Tarif PJU & Air: ${HavalandUtils.formatRupiah(tarifNom)} / bulan`;
     }
 
     const allRows = this.getIuranRowsForPeriode(periode);
@@ -3232,8 +3233,7 @@ END:VCALENDAR`;
       if (r.status === "lunas") lunasCount++;
       if (!r.pjuLunas) belumPju++;
       if (!r.airLunas) belumAir++;
-      if (r.pjuLunas) totalTerkumpul += (r.pjuNominal || tarif.pjuNominal);
-      if (r.airLunas) totalTerkumpul += (r.airNominal || tarif.airNominal);
+      if (r.pjuLunas || r.airLunas) totalTerkumpul += (r.pjuNominal || tarifNom);
     });
 
     const elLunas = document.getElementById("iuran-kpi-lunas");
@@ -3350,11 +3350,10 @@ END:VCALENDAR`;
     if (!wargaId || !periode) return;
     const rows = this.getIuranRowsForPeriode(periode);
     const r = rows.find(item => item.warga.id === wargaId) || {};
-    const tarif = HavalandData.iuranTarif || { pjuNominal: 150000, airNominal: 200000 };
-    document.getElementById("edit-iuran-pju-check").checked = Boolean(r.pjuLunas);
-    document.getElementById("edit-iuran-pju-nom").value = HavalandUtils.formatRupiahInputVal(r.pjuNominal || tarif.pjuNominal);
-    document.getElementById("edit-iuran-air-check").checked = Boolean(r.airLunas);
-    document.getElementById("edit-iuran-air-nom").value = HavalandUtils.formatRupiahInputVal(r.airNominal || tarif.airNominal);
+    const tarif = HavalandData.iuranTarif || { nominal: 30000 };
+    const tarifNom = Number(tarif.nominal ?? tarif.pjuNominal) || 30000;
+    document.getElementById("edit-iuran-pju-check").checked = Boolean(r.pjuLunas || r.airLunas);
+    document.getElementById("edit-iuran-pju-nom").value = HavalandUtils.formatRupiahInputVal(r.pjuNominal || tarifNom);
   },
 
   async saveEditIuranWarga(event) {
@@ -3362,18 +3361,15 @@ END:VCALENDAR`;
     if (!HavalandAuth.isFinanceManager()) return;
     const wargaId = document.getElementById("edit-iuran-warga-id")?.value;
     const periode = document.getElementById("edit-iuran-bulan")?.value;
-    const pjuLunas = document.getElementById("edit-iuran-pju-check").checked;
-    const pjuNom = HavalandUtils.parseRupiahInput(document.getElementById("edit-iuran-pju-nom").value);
-    const airLunas = document.getElementById("edit-iuran-air-check").checked;
-    const airNom = HavalandUtils.parseRupiahInput(document.getElementById("edit-iuran-air-nom").value);
+    const isLunas = document.getElementById("edit-iuran-pju-check").checked;
+    const nom = HavalandUtils.parseRupiahInput(document.getElementById("edit-iuran-pju-nom").value);
 
     const btn = document.getElementById("btn-save-edit-iuran");
     if (btn) { btn.disabled = true; btn.textContent = "Menyimpan..."; }
     try {
       const prevPeriode = this.currentIuranPeriode;
       this.currentIuranPeriode = periode;
-      await this.toggleIuranLunas(wargaId, "pju", pjuLunas, pjuNom);
-      await this.toggleIuranLunas(wargaId, "air", airLunas, airNom);
+      await this.toggleIuranLunas(wargaId, "gabungan", isLunas, nom);
       this.currentIuranPeriode = prevPeriode || periode;
       this.closeModal("modal-edit-iuran-warga");
       this.renderIuranBulanan();
@@ -3408,18 +3404,17 @@ END:VCALENDAR`;
       if (idx >= 0) HavalandData.iuranBulanan[idx] = json.data;
       else HavalandData.iuranBulanan.push(json.data);
 
-      const expectedTrxId = `TRX-IUR-${periode.replace("-", "")}-${wargaId}-${jenis.toUpperCase()}`;
+      const expectedTrxId = `TRX-IUR-${periode.replace("-", "")}-${wargaId}`;
       if (lunas && json.trxId) {
         const w = (HavalandData.warga || []).find(item => item.id === wargaId) || {};
-        const nom = jenis === "pju" ? json.data.pjuNominal : json.data.airNominal;
-        const tgl = jenis === "pju" ? json.data.pjuTgl : json.data.airTgl;
-        const labelJenis = jenis === "pju" ? "Listrik PJU" : "Air";
+        const nom = json.data.pjuNominal || 30000;
+        const tgl = json.data.pjuTgl || this.getLocalTodayISO();
         const newTrx = this.normalizeTransaksi({
           id: json.trxId,
-          tanggal: tgl || this.getLocalTodayISO(),
+          tanggal: tgl,
           jenis: "masuk",
           kategori: "Iuran Warga",
-          uraian: `Iuran ${labelJenis} (${periode}) - Blok ${w.blok || ""} (${w.namaKK || ""})`,
+          uraian: `Iuran Listrik PJU & Air (${periode}) - Blok ${w.blok || ""} (${w.namaKK || ""})`,
           nominal: nom,
           metode: "Transfer / Kas RT",
           pj: HavalandAuth.getCurrentUser()?.nama || "Bendahara RT",
@@ -3430,7 +3425,7 @@ END:VCALENDAR`;
         if (tIdx >= 0) HavalandData.transaksi[tIdx] = newTrx;
         else HavalandData.transaksi.unshift(newTrx);
       } else {
-        HavalandData.transaksi = (HavalandData.transaksi || []).filter(t => t.id !== expectedTrxId);
+        HavalandData.transaksi = (HavalandData.transaksi || []).filter(t => !String(t.id || "").startsWith(expectedTrxId));
       }
 
       if (json.version) this.lastDataVersion = json.version;
@@ -3497,30 +3492,25 @@ END:VCALENDAR`;
     const rows = this.getIuranRowsForPeriode(periode);
     const row = rows.find(r => r.warga.id === wargaId);
     if (!row) return;
-    const kurang = [];
-    const tarif = HavalandData.iuranTarif || { pjuNominal: 150000, airNominal: 200000 };
-    let total = 0;
-    if (!row.pjuLunas) { kurang.push("Listrik PJU"); total += tarif.pjuNominal; }
-    if (!row.airLunas) { kurang.push("Air"); total += tarif.airNominal; }
-    const msg = `Halo Bendahara RT 04 Havaland, saya ingin konfirmasi pembayaran iuran ${kurang.join(" & ")} periode ${this.formatPeriodeBulanLabel(periode)} untuk Blok ${row.warga.blok} (${row.warga.namaKK}) sebesar ${HavalandUtils.formatRupiah(total)}.`;
+    const tarif = HavalandData.iuranTarif || { nominal: 30000 };
+    const total = Number(tarif.nominal ?? tarif.pjuNominal) || 30000;
+    const msg = `Halo Bendahara RT 04 Havaland, saya ingin konfirmasi pembayaran iuran Listrik PJU & Air periode ${this.formatPeriodeBulanLabel(periode)} untuk Blok ${row.warga.blok} (${row.warga.namaKK}) sebesar ${HavalandUtils.formatRupiah(total)}.`;
     window.open(`https://wa.me/6282165778899?text=${encodeURIComponent(msg)}`, "_blank");
   },
 
   openTarifIuranModal() {
     if (!HavalandAuth.isFinanceManager()) return;
-    const tarif = HavalandData.iuranTarif || { pjuNominal: 150000, airNominal: 200000 };
+    const tarif = HavalandData.iuranTarif || { nominal: 30000 };
+    const tarifNom = Number(tarif.nominal ?? tarif.pjuNominal) || 30000;
     const pjuEl = document.getElementById("tarif-pju-nominal");
-    const airEl = document.getElementById("tarif-air-nominal");
-    if (pjuEl) pjuEl.value = HavalandUtils.formatRupiahInputVal(tarif.pjuNominal);
-    if (airEl) airEl.value = HavalandUtils.formatRupiahInputVal(tarif.airNominal);
+    if (pjuEl) pjuEl.value = HavalandUtils.formatRupiahInputVal(tarifNom);
     this.openModal("modal-tarif-iuran");
   },
 
   async saveTarifIuran(event) {
     event.preventDefault();
     if (!HavalandAuth.isFinanceManager()) return;
-    const pjuNominal = HavalandUtils.parseRupiahInput(document.getElementById("tarif-pju-nominal")?.value);
-    const airNominal = HavalandUtils.parseRupiahInput(document.getElementById("tarif-air-nominal")?.value);
+    const nominal = HavalandUtils.parseRupiahInput(document.getElementById("tarif-pju-nominal")?.value);
     try {
       const token = HavalandAuth.getToken();
       const res = await fetch("/api/iuran", {
@@ -3529,7 +3519,7 @@ END:VCALENDAR`;
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {})
         },
-        body: JSON.stringify({ action: "tarif", pjuNominal, airNominal })
+        body: JSON.stringify({ action: "tarif", nominal })
       });
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.error || "Gagal menyimpan tarif.");
