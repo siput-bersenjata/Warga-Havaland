@@ -3152,6 +3152,21 @@ END:VCALENDAR`;
     return `${bulan[idx] || m[2]} ${m[1]}`;
   },
 
+  parseBulanIndonesiaToYM(text) {
+    const s = String(text || "").trim().toLowerCase();
+    if (!s || s === "-") return "";
+    if (/^\d{4}-\d{2}$/.test(s)) return s;
+    const bulanMap = {
+      januari: "01", jan: "01", februari: "02", feb: "02", maret: "03", mar: "03",
+      april: "04", apr: "04", mei: "05", juni: "06", jun: "06", juli: "07", jul: "07",
+      agustus: "08", agu: "08", ags: "08", september: "09", sep: "09",
+      oktober: "10", okt: "10", november: "11", nov: "11", desember: "12", des: "12"
+    };
+    const m = s.match(/([a-z]+)\s+(\d{4})/);
+    if (m && bulanMap[m[1]]) return `${m[2]}-${bulanMap[m[1]]}`;
+    return "";
+  },
+
   getLatestPaidMonthForWarga(wargaId, jenis) {
     const records = Array.isArray(HavalandData.iuranBulanan) ? HavalandData.iuranBulanan : [];
     const paidMonths = records
@@ -3160,7 +3175,13 @@ END:VCALENDAR`;
       .filter(p => /^\d{4}-\d{2}$/.test(p))
       .sort()
       .reverse();
-    return paidMonths[0] || "";
+    if (paidMonths[0]) return paidMonths[0];
+
+    const warga = (HavalandData.warga || []).find(w => w.id === wargaId);
+    if (warga && warga.terakhirBayar) {
+      return this.parseBulanIndonesiaToYM(warga.terakhirBayar);
+    }
+    return "";
   },
 
   getIuranRowsForPeriode(periode) {
