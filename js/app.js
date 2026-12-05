@@ -56,10 +56,23 @@ const HavalandApp = {
     this.fetchCloudData(false);
     this.startRealtimeSync();
 
+    // Pulihkan tab & sub-tab terakhir saat refresh
+    const savedSubTab = localStorage.getItem("havaland_last_finance_subtab");
+    if (savedSubTab && ["ringkasan", "buku-kas"].includes(savedSubTab)) {
+      this.activeFinanceSubTab = savedSubTab;
+    }
+    const validTabs = ["beranda", "keuangan", "iuran", "kas", "rincian", "kegiatan", "warga", "kontak"];
+    const initialHash = window.location.hash.replace("#", "");
+    const savedTab = localStorage.getItem("havaland_last_tab");
+    const targetInitialTab = validTabs.includes(initialHash) ? initialHash : (validTabs.includes(savedTab) ? savedTab : "beranda");
+    if (targetInitialTab !== "beranda") {
+      this.navigate(targetInitialTab, false);
+    }
+
     // Listener URL hash & popstate
     window.addEventListener("hashchange", () => {
       const hash = window.location.hash.replace("#", "");
-      if (hash && ["beranda", "keuangan", "kas", "rincian", "kegiatan", "warga", "kontak"].includes(hash)) {
+      if (hash && validTabs.includes(hash)) {
         this.navigate(hash, false);
       }
     });
@@ -862,6 +875,7 @@ const HavalandApp = {
   switchFinanceTab(subTab = "ringkasan") {
     if (!["ringkasan", "buku-kas"].includes(subTab)) subTab = "ringkasan";
     this.activeFinanceSubTab = subTab;
+    try { localStorage.setItem("havaland_last_finance_subtab", subTab); } catch (_) {}
 
     const btnRingkasan = document.getElementById("subtab-btn-ringkasan");
     const btnBukuKas = document.getElementById("subtab-btn-buku-kas");
@@ -903,6 +917,7 @@ const HavalandApp = {
     }
 
     this.activeTab = tabName;
+    try { localStorage.setItem("havaland_last_tab", hashTarget); } catch (_) {}
     if (updateHash) window.location.hash = hashTarget;
 
     // Sembunyikan semua tab & tampilkan yang aktif
