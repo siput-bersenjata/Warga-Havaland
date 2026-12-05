@@ -89,10 +89,6 @@ const HavalandApp = {
       }
     });
 
-    const initialHash = window.location.hash.replace("#", "");
-    if (initialHash && ["beranda", "keuangan", "kas", "rincian", "kegiatan", "warga", "kontak"].includes(initialHash)) {
-      this.navigate(initialHash, false);
-    }
     this.initialized = true;
     this.initScroll3DParallax();
     HavalandAuth.updateUI();
