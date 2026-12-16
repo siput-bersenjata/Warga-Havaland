@@ -3469,6 +3469,7 @@ END:VCALENDAR`;
     if (!grid || !info) return;
     const year = this._editIuranYear || parseInt(info.currentPeriode.slice(0, 4), 10);
     if (yearEl) yearEl.textContent = String(year);
+    const endVal = document.getElementById("edit-iuran-bulan")?.value || "";
     const namaBulan = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
     let html = "";
     for (let m = 1; m <= 12; m++) {
@@ -3482,6 +3483,7 @@ END:VCALENDAR`;
       if (full) cls += " is-paid";
       else if (partial) cls += " is-partial";
       else if (!disabled) cls += " is-unpaid";
+      if (!full && !partial && !disabled && info.firstUnpaid && endVal && p >= info.firstUnpaid && p <= endVal) cls += " is-in-range";
       if (disabled) cls += " is-disabled";
       const mark = full ? "✓" : (partial ? "✓*" : (disabled ? "–" : "!"));
       const judul = this.formatPeriodeBulanLabel(p);
@@ -3519,22 +3521,27 @@ END:VCALENDAR`;
     const endPeriode = document.getElementById("edit-iuran-bulan")?.value || info.currentPeriode;
     const checked = document.getElementById("edit-iuran-pju-check")?.checked;
     const nomRaw = HavalandUtils.parseRupiahInput(document.getElementById("edit-iuran-pju-nom")?.value || "");
-    const nom = nomRaw > 0 ? nomRaw : this._getTarifPjuNom();
-    const nomNote = nomRaw > 0 ? "" : " (tarif default)";
-    const months = checked ? this._hitungRencanaEditIuran(info, endPeriode) : [];
+    // Mode Arus Kas hanya bila centang aktif DAN nominal diisi > 0.
+    // Nominal 0 atau centang mati = validasi lunas tanpa masuk Arus Kas.
+    const modeKas = Boolean(checked && nomRaw > 0);
+    const months = info.firstUnpaid ? this._hitungRencanaEditIuran(info, endPeriode) : [];
     if (!info.firstUnpaid) {
       previewEl.innerHTML = `Tidak ada tunggakan sampai ${HavalandUtils.escapeHtml(this.formatPeriodeBulanLabel(info.currentPeriode))}.`;
       if (submitEl) submitEl.textContent = "Simpan Perubahan";
-    } else if (!checked) {
-      previewEl.innerHTML = `Centang PJU &amp; Air tidak aktif: bulan terpilih (${HavalandUtils.escapeHtml(this.formatPeriodeBulanLabel(endPeriode))}) akan dihapus dari Buku Kas bila bulan itu lunas.`;
-      if (submitEl) submitEl.textContent = "Simpan Perubahan";
-    } else if (months.length) {
-      const total = months.length * (nom || 0);
-      previewEl.innerHTML = `Akan dicatat: <strong>${HavalandUtils.escapeHtml(this.formatPeriodeRangeLabel(months[0], months[months.length - 1]))}</strong> (${months.length} bulan) = <strong>${HavalandUtils.formatRupiah(total)}</strong>${nomNote}`;
-      if (submitEl) submitEl.textContent = `Simpan Perubahan · ${HavalandUtils.formatRupiah(total)}`;
-    } else {
+    } else if (!months.length) {
       previewEl.innerHTML = `Semua bulan pada rentang ini sudah lunas.`;
       if (submitEl) submitEl.textContent = "Simpan Perubahan";
+    } else if (modeKas) {
+      const total = months.length * nomRaw;
+      previewEl.innerHTML = `Akan dicatat ke Arus Kas: <strong>${HavalandUtils.escapeHtml(this.formatPeriodeRangeLabel(months[0], months[months.length - 1]))}</strong> (${months.length} bulan × ${HavalandUtils.formatRupiah(nomRaw)}) = <strong>${HavalandUtils.formatRupiah(total)}</strong>`;
+      if (submitEl) submitEl.textContent = `Simpan Perubahan · ${HavalandUtils.formatRupiah(total)}`;
+    } else {
+      const sisa = info.arrears.filter(p => p > endPeriode);
+      const sisaTxt = sisa.length
+        ? HavalandUtils.escapeHtml(this.formatPeriodeRangeLabel(sisa[0], sisa[sisa.length - 1]))
+        : `tidak ada s/d ${HavalandUtils.escapeHtml(this.formatPeriodeBulanLabel(info.currentPeriode))}`;
+      previewEl.innerHTML = `Validasi tanpa Arus Kas: <strong>${HavalandUtils.escapeHtml(this.formatPeriodeRangeLabel(months[0], months[months.length - 1]))}</strong> (${months.length} bulan) ditandai lunas Rp0, tidak masuk Buku Kas. Tunggakan berikutnya: ${sisaTxt}.`;
+      if (submitEl) submitEl.textContent = "Validasi Lunas (Tanpa Arus Kas)";
     }
   },
 
@@ -3553,8 +3560,8 @@ END:VCALENDAR`;
 
     if (info.isFull(periode) || info.isPartial(periode)) {
       const rec = info.byPeriode[periode];
-      const nomTxt = rec && Number(rec.pjuNominal) > 0
-        ? HavalandUtils.formatRupiah(Number(rec.pjuNominal))
+      const nomTxt = rec
+        ? (Number(rec.pjuNominal) > 0 ? HavalandUtils.formatRupiah(Number(rec.pjuNominal)) : "Rp0 (validasi tanpa kas)")
         : HavalandUtils.formatRupiah(tarifNom);
       const tglTxt = rec && rec.pjuTgl ? ` · ${esc(rec.pjuTgl)}` : "";
       const refTxt = rec && rec.pjuTrxId ? ` · ${esc(rec.pjuTrxId)}` : "";
@@ -3593,167 +3600,6 @@ END:VCALENDAR`;
     this.renderIuranBulanan();
   },
 
-  _getTarifPjuNom() {
-    const tarif = HavalandData.iuranTarif || {};
-    const n = Number(tarif.nominal ?? tarif.pjuNominal);
-    return n > 0 ? n : 30000;
-  },
-
-  // Kandidat validasi: transaksi kas masuk yang belum tertaut ke bulan
-  // iuran mana pun. Yang uraiannya menyebut nama/blok warga diurutkan di atas.
-  getKandidatValidasiIuran(wargaId) {
-    const warga = (HavalandData.warga || []).find(w => w.id === wargaId) || {};
-    const linked = new Set();
-    (Array.isArray(HavalandData.iuranBulanan) ? HavalandData.iuranBulanan : []).forEach(r => {
-      if (r && r.pjuTrxId) linked.add(String(r.pjuTrxId));
-      if (r && r.airTrxId) linked.add(String(r.airTrxId));
-    });
-    const nama = String(warga.namaKK || "").toLowerCase();
-    const blok = String(warga.blok || "").toLowerCase();
-    const namaDepan = nama.split(/[\s/]+/).filter(Boolean)[0] || "";
-    return (Array.isArray(HavalandData.transaksi) ? HavalandData.transaksi : [])
-      .filter(t => t && t.jenis === "masuk" && t.id && !linked.has(String(t.id)) && (Number(t.nominal) || 0) > 0)
-      .map(t => {
-        const uraian = String(t.uraian || "").toLowerCase();
-        let skor = 0;
-        if (blok && uraian.includes(blok)) skor++;
-        if (namaDepan && uraian.includes(namaDepan)) skor++;
-        return { ...t, _skorCocok: skor };
-      })
-      .sort((a, b) =>
-        (b._skorCocok - a._skorCocok) ||
-        (String(b.tanggal || "").localeCompare(String(a.tanggal || "")))
-      );
-  },
-
-  renderEditIuranKandidat(info) {
-    const box = document.getElementById("edit-iuran-validasi-box");
-    const listEl = document.getElementById("edit-iuran-kandidat-list");
-    if (!box || !listEl || !info) return;
-    const wargaId = document.getElementById("edit-iuran-warga-id")?.value;
-    const kandidat = wargaId ? this.getKandidatValidasiIuran(wargaId) : [];
-    if (!info.arrears.length || !kandidat.length) {
-      box.style.display = "none";
-      listEl.innerHTML = "";
-      return;
-    }
-    box.style.display = "flex";
-    const esc = (s) => HavalandUtils.escapeHtml(s);
-    listEl.innerHTML = kandidat.map(t => {
-      const tgl = t.tanggal ? HavalandUtils.formatTanggalSingkat(t.tanggal) : "-";
-      const bukti = t.bukti && t.bukti !== "-" ? ` · Bukti ${esc(t.bukti)}` : "";
-      const cocok = t._skorCocok > 0 ? `<span class="ei-kandidat-cocok">cocok dgn warga ini</span>` : "";
-      return `<label class="ei-kandidat-item"><input type="checkbox" class="ei-kandidat-check" value="${esc(t.id)}" onchange="HavalandApp._updateValidasiPreview()"><span>${esc(tgl)} · ${esc(t.uraian || "Kas masuk")} · <strong>${HavalandUtils.formatRupiah(Number(t.nominal) || 0)}</strong>${bukti}${cocok}</span></label>`;
-    }).join("");
-    this._updateValidasiPreview();
-  },
-
-  _updateValidasiPreview() {
-    const wargaId = document.getElementById("edit-iuran-warga-id")?.value;
-    const previewEl = document.getElementById("edit-iuran-validasi-preview");
-    const btn = document.getElementById("btn-validasi-iuran");
-    if (!wargaId || !previewEl || !btn) return;
-    const info = this.getWargaIuranInfo(wargaId);
-    const trxMap = new Map((HavalandData.transaksi || []).map(t => [String(t.id), t]));
-    const selected = Array.from(document.querySelectorAll(".ei-kandidat-check:checked"))
-      .map(el => trxMap.get(String(el.value)))
-      .filter(Boolean)
-      .sort((a, b) => String(a.tanggal || "").localeCompare(String(b.tanggal || "")));
-
-    if (!selected.length) {
-      previewEl.className = "ei-validasi-preview";
-      previewEl.textContent = "Centang transaksi yang sudah masuk untuk memvalidasi bulan terkait.";
-      btn.disabled = true;
-      btn.textContent = "Validasi dari Buku Kas";
-      return;
-    }
-    if (selected.length > info.arrears.length) {
-      previewEl.className = "ei-validasi-preview is-error";
-      previewEl.textContent = `Terpilih ${selected.length} transaksi, tunggakan hanya ${info.arrears.length} bulan. Kurangi pilihan centang.`;
-      btn.disabled = true;
-      return;
-    }
-    const esc = (s) => HavalandUtils.escapeHtml(s);
-    previewEl.className = "ei-validasi-preview";
-    previewEl.innerHTML = selected.map((t, i) =>
-      `• ${esc(this.formatPeriodeBulanLabel(info.arrears[i]))} ← ${esc(t.tanggal ? HavalandUtils.formatTanggalSingkat(t.tanggal) : "-")} ${esc(t.uraian || t.id)} (${HavalandUtils.formatRupiah(Number(t.nominal) || 0)})`
-    ).join("<br>") + `<br><strong>Tanpa membuat transaksi kas baru.</strong>`;
-    btn.disabled = false;
-    btn.textContent = `Validasi ${selected.length} Bulan dari Buku Kas`;
-  },
-
-  async validasiIuranLunas(wargaId, periode, trxId) {
-    try {
-      const token = HavalandAuth.getToken();
-      const res = await fetch("/api/iuran", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify({ action: "validasi", periode, wargaId, trxId })
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        throw new Error(json.error || json.message || "Gagal memvalidasi iuran dari Buku Kas.");
-      }
-      if (!Array.isArray(HavalandData.iuranBulanan)) HavalandData.iuranBulanan = [];
-      const idx = HavalandData.iuranBulanan.findIndex(x => x.id === json.data.id);
-      if (idx >= 0) HavalandData.iuranBulanan[idx] = json.data;
-      else HavalandData.iuranBulanan.push(json.data);
-      if (json.version) this.lastDataVersion = json.version;
-      this.sortTransaksiList();
-      this.recalculateSummary();
-      this.renderKPIs();
-      this.filterTransaksi();
-      this.renderIuranBulanan();
-      return true;
-    } catch (err) {
-      HavalandUtils.showToast("Validasi Gagal", err.message || "Gagal memvalidasi iuran dari Buku Kas.", "error");
-      return false;
-    }
-  },
-
-  async validasiTerpilihDariBukuKas() {
-    if (!HavalandAuth.isFinanceManager()) {
-      HavalandUtils.showToast("Akses Terbatas", "Hanya Admin RT atau Bendahara RT yang dapat memvalidasi iuran.", "error");
-      return;
-    }
-    const wargaId = document.getElementById("edit-iuran-warga-id")?.value;
-    if (!wargaId) return;
-    const info = this.getWargaIuranInfo(wargaId);
-    const trxMap = new Map((HavalandData.transaksi || []).map(t => [String(t.id), t]));
-    const selected = Array.from(document.querySelectorAll(".ei-kandidat-check:checked"))
-      .map(el => trxMap.get(String(el.value)))
-      .filter(Boolean)
-      .sort((a, b) => String(a.tanggal || "").localeCompare(String(b.tanggal || "")));
-    if (!selected.length) {
-      HavalandUtils.showToast("Belum Dipilih", "Centang dulu transaksi di Buku Kas yang akan divalidasi.", "warning");
-      return;
-    }
-    if (selected.length > info.arrears.length) {
-      HavalandUtils.showToast("Kelebihan Pilihan", `Transaksi terpilih melebihi jumlah tunggakan (${info.arrears.length} bulan).`, "error");
-      return;
-    }
-    const btn = document.getElementById("btn-validasi-iuran");
-    if (btn) { btn.disabled = true; btn.textContent = "Memvalidasi..."; }
-    let okCount = 0;
-    try {
-      for (let i = 0; i < selected.length; i++) {
-        const ok = await this.validasiIuranLunas(wargaId, info.arrears[i], selected[i].id);
-        if (!ok) break;
-        okCount++;
-      }
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = "Validasi dari Buku Kas"; }
-    }
-    if (okCount) {
-      HavalandUtils.showToast("Tervalidasi", `${okCount} bulan PJU & Air tervalidasi dari Buku Kas tanpa transaksi baru.`, "success");
-      this.onEditIuranMonthChange();
-      this.renderIuranBulanan();
-    }
-  },
-
   onEditIuranMonthChange() {
     const wargaId = document.getElementById("edit-iuran-warga-id")?.value;
     const bulanEl = document.getElementById("edit-iuran-bulan");
@@ -3778,7 +3624,6 @@ END:VCALENDAR`;
     const months = this._hitungRencanaEditIuran(info, periode);
     if (checkEl) checkEl.checked = months.length ? true : Boolean(rec && (rec.pjuLunas || rec.airLunas));
     if (nomEl) nomEl.value = HavalandUtils.formatRupiahInputVal((rec && Number(rec.pjuNominal) > 0 ? Number(rec.pjuNominal) : tarifNom));
-    this.renderEditIuranKandidat(info);
     this._updateEditIuranPreview();
   },
 
@@ -3789,41 +3634,48 @@ END:VCALENDAR`;
     const periode = document.getElementById("edit-iuran-bulan")?.value;
     const isLunas = document.getElementById("edit-iuran-pju-check").checked;
     const nomRaw = HavalandUtils.parseRupiahInput(document.getElementById("edit-iuran-pju-nom").value);
-    const nom = nomRaw > 0 ? nomRaw : this._getTarifPjuNom();
+    // Centang aktif + nominal > 0 = catat ke Arus Kas.
+    // Nominal 0 atau centang mati = validasi lunas tanpa Arus Kas.
+    const modeKas = Boolean(isLunas && nomRaw > 0);
     if (!wargaId || !/^\d{4}-\d{2}$/.test(String(periode || ""))) return;
 
     const btn = document.getElementById("btn-save-edit-iuran");
     if (btn) { btn.disabled = true; btn.textContent = "Menyimpan..."; }
     try {
-      if (isLunas) {
-        const info = this.getWargaIuranInfo(wargaId);
-        if (!info.firstUnpaid) {
-          HavalandUtils.showToast("Sudah Lunas", `Tidak ada tunggakan sampai ${this.formatPeriodeBulanLabel(info.currentPeriode)}.`, "info");
-          return;
-        }
-        const endPeriode = periode < info.firstUnpaid ? info.firstUnpaid : periode;
-        const months = this._hitungRencanaEditIuran(info, endPeriode);
-        if (!months.length) {
-          HavalandUtils.showToast("Sudah Lunas", "Semua bulan pada rentang ini sudah lunas.", "info");
-          return;
-        }
-        if (!(nom > 0)) {
-          HavalandUtils.showToast("Nominal Kosong", "Isi nominal PJU & Air per bulan dengan benar.", "error");
-          return;
-        }
+      const info = this.getWargaIuranInfo(wargaId);
+      if (!info.firstUnpaid) {
+        HavalandUtils.showToast("Sudah Lunas", `Tidak ada tunggakan sampai ${this.formatPeriodeBulanLabel(info.currentPeriode)}.`, "info");
+        return;
+      }
+      const endPeriode = periode < info.firstUnpaid ? info.firstUnpaid : periode;
+      const months = this._hitungRencanaEditIuran(info, endPeriode);
+      if (!months.length) {
+        HavalandUtils.showToast("Sudah Lunas", "Semua bulan pada rentang ini sudah lunas.", "info");
+        return;
+      }
+      if (modeKas) {
         let okCount = 0;
         for (const p of months) {
-          const ok = await this.toggleIuranLunas(wargaId, "gabungan", true, nom, p, { silentToast: true });
+          const ok = await this.toggleIuranLunas(wargaId, "gabungan", true, nomRaw, p, { silentToast: true });
           if (ok) okCount++;
           else break;
         }
         if (okCount) {
-          HavalandUtils.showToast("Tersimpan", `${okCount} bulan PJU & Air tercatat s/d ${this.formatPeriodeBulanLabel(endPeriode)} sebesar ${HavalandUtils.formatRupiah(okCount * nom)} dan masuk Buku Kas.`, "success");
+          HavalandUtils.showToast("Tersimpan", `${okCount} bulan PJU & Air tercatat s/d ${this.formatPeriodeBulanLabel(endPeriode)} sebesar ${HavalandUtils.formatRupiah(okCount * nomRaw)} dan masuk Buku Kas.`, "success");
         }
       } else {
-        const ok = await this.toggleIuranLunas(wargaId, "gabungan", false, null, periode, { silentToast: true });
-        if (ok) {
-          HavalandUtils.showToast("Terhapus", `PJU & Air ${this.formatPeriodeBulanLabel(periode)} terhapus dari Buku Kas dan kembali Belum Lunas.`, "success");
+        let okCount = 0;
+        for (const p of months) {
+          const ok = await this.toggleIuranLunas(wargaId, "gabungan", true, 0, p, { silentToast: true, tanpaKas: true });
+          if (ok) okCount++;
+          else break;
+        }
+        if (okCount) {
+          const sisa = info.arrears.filter(p => p > endPeriode);
+          const sisaTxt = sisa.length
+            ? this.formatPeriodeRangeLabel(sisa[0], sisa[sisa.length - 1])
+            : `tidak ada s/d ${this.formatPeriodeBulanLabel(info.currentPeriode)}`;
+          HavalandUtils.showToast("Tervalidasi", `${okCount} bulan PJU & Air ditandai lunas tanpa Arus Kas (Rp0). Tunggakan berikutnya: ${sisaTxt}.`, "success");
         }
       }
       this.closeModal("modal-edit-iuran-warga");
@@ -3848,7 +3700,7 @@ END:VCALENDAR`;
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {})
         },
-        body: JSON.stringify({ periode, wargaId, jenis, lunas, nominal: customNominal })
+        body: JSON.stringify({ periode, wargaId, jenis, lunas, nominal: customNominal, tanpaKas: Boolean(opts && opts.tanpaKas) })
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
@@ -3880,9 +3732,10 @@ END:VCALENDAR`;
         const tIdx = HavalandData.transaksi.findIndex(t => t.id === json.trxId);
         if (tIdx >= 0) HavalandData.transaksi[tIdx] = newTrx;
         else HavalandData.transaksi.unshift(newTrx);
-      } else {
+      } else if (!lunas) {
         HavalandData.transaksi = (HavalandData.transaksi || []).filter(t => !String(t.id || "").startsWith(expectedTrxId));
       }
+      // Lunas tanpa kas (validasi Rp0): transaksi lokal tidak ditambah/dihapus.
 
       if (json.version) this.lastDataVersion = json.version;
       this.sortTransaksiList();
