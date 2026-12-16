@@ -1114,7 +1114,7 @@ const HavalandApp = {
       boxBeranda.innerHTML = `
         <div class="guyupan-today-title">${er(featured.judul)}</div>
         <div class="guyupan-today-sub">${er(featured.waktuNext || featured.frekuensi || "Jadwal Terbuka")}</div>
-        <div class="guyupan-today-meta">${er(featured.lokasi || "Lingkungan Havaland")} • Koor: ${er(featured.koordinator || "Admin RT")}</div>
+        <div class="guyupan-today-meta">${er(featured.lokasi || "Lingkungan Havaland")}${featured.koordinator ? ` • Koor: ${er(featured.koordinator)}` : ''}</div>
       `;
     }
 
@@ -1867,13 +1867,13 @@ const HavalandApp = {
                 <span style="font-size: 0.78rem; font-weight: 700; color: var(--primary);">${ek2(k.waktuNext)}</span>
               </div>
               <h3 style="font-size: 1.15rem; font-weight: 800;">${ek2(k.judul)}</h3>
-              <p style="font-size: 0.85rem; color: var(--text-secondary);">${ek2(k.deskripsi)}</p>
+              ${k.deskripsi ? `<p style="font-size: 0.85rem; color: var(--text-secondary);">${ek2(k.deskripsi)}</p>` : ''}
               
               <div class="activity-meta-tags">
                 <span>Lokasi: <strong>${ek2(k.lokasi)}</strong></span>
-                <span>Koordinator: <strong>${ek2(k.koordinator)}</strong></span>
+                ${k.koordinator ? `<span>Koordinator: <strong>${ek2(k.koordinator)}</strong></span>` : ''}
                 <span>Frekuensi: ${ek2(k.frekuensi)}</span>
-                <span class="audit-badge">Pencatat: ${ek2(k.createdBy || k.koordinator)}</span>
+                <span class="audit-badge">Pencatat: ${ek2(k.createdBy || k.koordinator || 'Pengurus RT')}</span>
               </div>
             </div>
           </div>
@@ -1908,7 +1908,9 @@ const HavalandApp = {
     const k = HavalandData.kegiatan.find(item => item.id === actId);
     if (!k) return;
 
-    const pesan = `*PENGUMUMAN WARGA HAVALAND (RT 04 / RW 08)*%0A%0A*Kegiatan:* ${k.judul}%0A*Waktu:* ${k.waktuNext}%0A*Lokasi:* ${k.lokasi}%0A*Koordinator:* ${k.koordinator}%0A%0A${k.deskripsi}%0A%0ASalam kompak warga Havaland.`;
+    const barisPj = k.koordinator ? `%0A*Koordinator:* ${encodeURIComponent(k.koordinator)}` : "";
+    const barisDesk = k.deskripsi ? `%0A%0A${encodeURIComponent(k.deskripsi)}` : "";
+    const pesan = `*PENGUMUMAN WARGA HAVALAND (RT 04 / RW 08)*%0A%0A*Kegiatan:* ${encodeURIComponent(k.judul)}%0A*Waktu:* ${encodeURIComponent(k.waktuNext || '')}%0A*Lokasi:* ${encodeURIComponent(k.lokasi || '')}${barisPj}${barisDesk}%0A%0ASalam kompak warga Havaland.`;
     window.open(`https://api.whatsapp.com/send?text=${pesan}`, "_blank");
   },
 
@@ -1922,7 +1924,7 @@ VERSION:2.0
 PRODID:-//Havaland Residential//Citizen Portal//ID
 BEGIN:VEVENT
 SUMMARY:${k.judul} - Warga Havaland
-DESCRIPTION:${k.deskripsi} (Koor: ${k.koordinator})
+DESCRIPTION:${[k.deskripsi, k.koordinator ? `Koor: ${k.koordinator}` : ""].filter(Boolean).join(" - ") || "-"}
 LOCATION:${k.lokasi}
 STATUS:CONFIRMED
 END:VEVENT
@@ -2663,9 +2665,9 @@ END:VCALENDAR`;
     document.getElementById("edit-keg-tipe").value = k.tipe || "Rutin";
     document.getElementById("edit-keg-waktu").value = k.waktuNext || k.frekuensi;
     document.getElementById("edit-keg-lokasi").value = k.lokasi;
-    document.getElementById("edit-keg-koordinator").value = k.koordinator;
+    document.getElementById("edit-keg-koordinator").value = k.koordinator || "";
     document.getElementById("edit-keg-badge").value = k.statusBadge || "";
-    document.getElementById("edit-keg-deskripsi").value = k.deskripsi;
+    document.getElementById("edit-keg-deskripsi").value = k.deskripsi || "";
 
     this.openModal("modal-edit-kegiatan");
   },
@@ -2979,11 +2981,9 @@ END:VCALENDAR`;
       HavalandUtils.showToast("Khusus Admin RT", "Penambahan maupun pengelolaan agenda kegiatan hanya dapat dilakukan oleh Administrator RT.", "warning");
       return;
     }
-    const user = HavalandAuth.getCurrentUser();
+    // Penanggung Jawab sengaja dibiarkan kosong: opsional, diisi hanya bila perlu.
     const pjInput = document.getElementById("keg-pj");
-    if (pjInput && user) {
-      pjInput.value = `${user.nama} (${user.role})`;
-    }
+    if (pjInput) pjInput.value = "";
     // Tanggal lampau dilarang dipilih; jam memakai pemilih 24-jam.
     const tglInput = document.getElementById("keg-jadwal");
     if (tglInput) {
