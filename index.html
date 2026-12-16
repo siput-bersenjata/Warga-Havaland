@@ -3093,18 +3093,32 @@
       <form onsubmit="HavalandApp.saveEditIuranWarga(event)">
         <div class="modal-body" style="display: flex; flex-direction: column; gap: 0.9rem;">
           <input type="hidden" id="edit-iuran-warga-id">
+          <div id="edit-iuran-summary"></div>
+          <div>
+            <div class="ei-grid-head">
+              <span>Bulan Sudah Dibayar</span>
+              <span class="ei-year-nav">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="HavalandApp.gantiTahunEditIuran(-1)">‹</button>
+                <strong id="edit-iuran-year">2026</strong>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="HavalandApp.gantiTahunEditIuran(1)">›</button>
+              </span>
+            </div>
+            <div id="edit-iuran-months" class="ei-month-grid"></div>
+            <div id="edit-iuran-month-detail" class="ei-detail">Klik bulan yang sudah dibayar (hijau) untuk melihat rincian dan menghapus bila ada kelebihan bayar.</div>
+          </div>
           <div class="form-group">
-            <label for="edit-iuran-bulan" class="form-label">Pilih Bulan Pembayaran</label>
+            <label for="edit-iuran-bulan" class="form-label">Bayar s/d Bulan (dari tunggakan pertama)</label>
             <input type="month" id="edit-iuran-bulan" class="form-control" required
               onchange="HavalandApp.onEditIuranMonthChange()">
           </div>
+          <div id="edit-iuran-range-preview" class="ei-range-preview"></div>
           <div class="iuran-edit-item-box">
             <label class="iuran-check-label">
-              <input type="checkbox" id="edit-iuran-pju-check">
-              <span><strong>Listrik PJU & Air</strong> Lunas</span>
+              <input type="checkbox" id="edit-iuran-pju-check" onchange="HavalandApp._updateEditIuranPreview()">
+              <span><strong>Listrik PJU & Air</strong> Lunas untuk rentang ini</span>
             </label>
             <input type="text" inputmode="numeric" id="edit-iuran-pju-nom" class="form-control rupiah-input"
-              placeholder="Contoh: Rp 30.000">
+              placeholder="Contoh: Rp 30.000" oninput="HavalandApp._updateEditIuranPreview()">
           </div>
         </div>
         <div class="modal-footer">
