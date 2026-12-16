@@ -464,6 +464,7 @@ const HavalandApp = {
     const rek = HavalandData?.profile?.rekeningKas;
     if (!rek) return;
 
+    const berandaBank = document.getElementById("beranda-rek-bank");
     const berandaNo = document.getElementById("beranda-rek-nomor");
     const kasBank = document.getElementById("kas-rek-bank");
     const kasNo = document.getElementById("kas-rek-nomor");
@@ -473,6 +474,7 @@ const HavalandApp = {
     const cekNo = document.getElementById("cek-rekening-nomor");
     const cekAn = document.getElementById("cek-rekening-an");
 
+    if (berandaBank) berandaBank.textContent = `${rek.bank}:`;
     if (berandaNo) berandaNo.textContent = rek.nomorRekening;
     if (kasBank) kasBank.textContent = rek.bank;
     if (kasNo) kasNo.textContent = rek.nomorRekening;
