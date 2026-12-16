@@ -5263,3 +5263,102 @@ textarea.form-control {
   outline-offset: 1px;
   font-weight: 800;
 }
+/* ===== Pemilih Tanggal & Jam Agenda (24 jam, scroll) ===== */
+.form-hint {
+  margin-top: 0.35rem;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.form-hint.is-danger { color: var(--danger, #E11D48); }
+
+.time-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.time-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 2600;
+  background: var(--surface);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 0.75rem;
+}
+.time-popover-groups {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+.time-group-head {
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin-bottom: 0.35rem;
+}
+.time-optional { font-weight: 600; color: var(--text-muted); font-size: 0.68rem; }
+.time-cols { display: flex; align-items: stretch; gap: 2px; }
+.time-col {
+  flex: 1;
+  min-width: 0;
+  height: 168px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--surface-border);
+  border-radius: calc(var(--radius-md) - 3px);
+  scroll-snap-type: y mandatory;
+  scrollbar-width: thin;
+}
+.time-item {
+  scroll-snap-align: center;
+  flex: 0 0 auto;
+  min-height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.time-item:hover { background: rgba(16, 185, 129, 0.12); }
+.time-item.is-active { background: var(--primary); color: #fff; }
+.time-colon {
+  align-self: center;
+  font-weight: 800;
+  color: var(--text-muted);
+  padding: 0 1px;
+}
+.time-popover-preview {
+  margin-top: 0.55rem;
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--primary-text, var(--text-primary));
+}
+.time-popover-preview.is-danger { color: var(--danger, #E11D48); }
+.time-popover-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.55rem;
+  flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+  .time-popover-groups { grid-template-columns: 1fr; }
+  .time-col { height: 132px; }
+}

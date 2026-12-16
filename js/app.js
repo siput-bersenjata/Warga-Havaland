@@ -2984,7 +2984,196 @@ END:VCALENDAR`;
     if (pjInput && user) {
       pjInput.value = `${user.nama} (${user.role})`;
     }
+    // Tanggal lampau dilarang dipilih; jam memakai pemilih 24-jam.
+    const tglInput = document.getElementById("keg-jadwal");
+    if (tglInput) {
+      tglInput.min = this.getLocalTodayISO();
+      tglInput.value = "";
+    }
+    this.onKegDateChange();
+    this.resetTimeRangePicker(true);
     this.openModal("modal-tambah-kegiatan");
+  },
+
+  // ===== Pemilih Tanggal & Jam Agenda (24 jam, anti tanggal lampau) =====
+  formatAgendaTanggal(iso) {
+    const HARI = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+    if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(String(iso))) return "";
+    const d = new Date(`${iso}T00:00:00`);
+    if (isNaN(d.getTime())) return "";
+    return `${HARI[d.getDay()]}, ${HavalandUtils.formatTanggalSingkat(iso)}`;
+  },
+
+  onKegDateChange() {
+    const el = document.getElementById("keg-jadwal");
+    const hint = document.getElementById("keg-jadwal-hint");
+    if (!el || !hint) return;
+    const today = this.getLocalTodayISO();
+    if (el.value && el.value < today) {
+      el.value = "";
+      hint.textContent = "Tanggal lampau tidak bisa dipilih.";
+      hint.classList.add("is-danger");
+      return;
+    }
+    hint.classList.remove("is-danger");
+    hint.textContent = el.value
+      ? this.formatAgendaTanggal(el.value)
+      : "Tanggal lampau tidak bisa dipilih.";
+  },
+
+  _timePick: { startHour: null, startMin: null, endHour: null, endMin: null },
+  _timeColsReady: false,
+
+  _initTimeCols() {
+    if (this._timeColsReady) return;
+    const isi = (el, maks) => {
+      if (!el) return;
+      let html = "";
+      for (let v = 0; v <= maks; v++) {
+        const s = String(v).padStart(2, "0");
+        html += `<button type="button" class="time-item" data-val="${s}">${s}</button>`;
+      }
+      el.innerHTML = html;
+      el.addEventListener("click", (e) => {
+        const btn = e.target.closest(".time-item");
+        if (!btn) return;
+        this.pickTimePart(el.getAttribute("data-kind"), btn.getAttribute("data-val"));
+      });
+    };
+    isi(document.getElementById("tp-start-hour"), 23);
+    isi(document.getElementById("tp-start-min"), 59);
+    isi(document.getElementById("tp-end-hour"), 23);
+    isi(document.getElementById("tp-end-min"), 59);
+    this._timeColsReady = true;
+  },
+
+  toggleTimeRangePicker() {
+    const pop = document.getElementById("keg-time-popover");
+    if (!pop) return;
+    if (pop.hidden) this.openTimeRangePicker();
+    else this.closeTimeRangePicker();
+  },
+
+  openTimeRangePicker() {
+    this._initTimeCols();
+    const pop = document.getElementById("keg-time-popover");
+    const trigger = document.getElementById("keg-waktu-trigger");
+    if (!pop) return;
+    pop.hidden = false;
+    if (trigger) trigger.setAttribute("aria-expanded", "true");
+    this._syncTimeCols();
+    this.updateTimePreview();
+  },
+
+  closeTimeRangePicker() {
+    const pop = document.getElementById("keg-time-popover");
+    const trigger = document.getElementById("keg-waktu-trigger");
+    if (pop) pop.hidden = true;
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+  },
+
+  pickTimePart(kind, val) {
+    const tp = this._timePick;
+    const keyMap = {
+      "start-hour": "startHour", "start-min": "startMin",
+      "end-hour": "endHour", "end-min": "endMin"
+    };
+    const key = keyMap[kind];
+    if (!key) return;
+    tp[key] = (tp[key] === val) ? null : val;
+    // Memilih jam selesai tanpa jam mulai tidak masuk akal: isi mulai otomatis.
+    if (kind.startsWith("end") && (tp.startHour === null)) {
+      tp.startHour = tp.endHour;
+      tp.startMin = tp.endMin;
+    }
+    this._syncTimeCols();
+    this.updateTimePreview();
+  },
+
+  _syncTimeCols() {
+    const tp = this._timePick;
+    const map = {
+      "tp-start-hour": tp.startHour, "tp-start-min": tp.startMin,
+      "tp-end-hour": tp.endHour, "tp-end-min": tp.endMin
+    };
+    Object.keys(map).forEach(id => {
+      const col = document.getElementById(id);
+      if (!col) return;
+      let activeEl = null;
+      col.querySelectorAll(".time-item").forEach(item => {
+        const aktif = item.getAttribute("data-val") === map[id];
+        item.classList.toggle("is-active", aktif);
+        if (aktif) activeEl = item;
+      });
+      if (activeEl && col.scrollTo) {
+        col.scrollTo({ top: Math.max(0, activeEl.offsetTop - col.clientHeight / 2 + activeEl.clientHeight / 2), behavior: "smooth" });
+      }
+    });
+  },
+
+  _timeRangeText() {
+    const tp = this._timePick;
+    if (tp.startHour === null) return "";
+    const mulai = `${tp.startHour}.${tp.startMin || "00"}`;
+    if (tp.endHour === null) return `${mulai} WIB`;
+    const selesai = `${tp.endHour}.${tp.endMin || "00"}`;
+    return `${mulai} - ${selesai} WIB`;
+  },
+
+  _timeRangeInvalid() {
+    const tp = this._timePick;
+    if (tp.startHour === null || tp.endHour === null) return false;
+    const m = (+tp.startHour) * 60 + (+(tp.startMin || 0));
+    const n = (+tp.endHour) * 60 + (+(tp.endMin || 0));
+    return n <= m;
+  },
+
+  updateTimePreview() {
+    const el = document.getElementById("tp-preview");
+    if (!el) return;
+    const teks = this._timeRangeText();
+    if (this._timeRangeInvalid()) {
+      el.textContent = "Jam selesai harus setelah jam mulai";
+      el.classList.add("is-danger");
+    } else {
+      el.textContent = teks || "--.-- WIB";
+      el.classList.remove("is-danger");
+    }
+  },
+
+  resetTimeRangePicker(silent = false) {
+    this._timePick = { startHour: null, startMin: null, endHour: null, endMin: null };
+    const hidden = document.getElementById("keg-waktu");
+    if (hidden) hidden.value = "";
+    const label = document.getElementById("keg-waktu-label");
+    if (label) {
+      label.textContent = "Pilih jam mulai - selesai";
+      label.style.color = "var(--text-muted)";
+    }
+    this._syncTimeCols();
+    this.updateTimePreview();
+    if (!silent) this.closeTimeRangePicker();
+  },
+
+  applyTimeRangePicker() {
+    const tp = this._timePick;
+    if (tp.startHour === null) {
+      HavalandUtils.showToast("Jam Belum Dipilih", "Pilih jam mulai (dan selesai bila perlu).", "warning");
+      return;
+    }
+    if (this._timeRangeInvalid()) {
+      HavalandUtils.showToast("Jam Tidak Valid", "Jam selesai harus setelah jam mulai.", "error");
+      return;
+    }
+    const teks = this._timeRangeText().replace(" WIB", "");
+    const hidden = document.getElementById("keg-waktu");
+    if (hidden) hidden.value = teks;
+    const label = document.getElementById("keg-waktu-label");
+    if (label) {
+      label.textContent = `${teks} WIB`;
+      label.style.color = "var(--text-primary)";
+    }
+    this.closeTimeRangePicker();
   },
 
   handleTambahKegiatan(event) {
@@ -3002,9 +3191,25 @@ END:VCALENDAR`;
     const nama = document.getElementById("keg-nama").value.trim();
     const kategori = document.getElementById("keg-kategori").value;
     const status = document.getElementById("keg-status").value;
-    const jadwal = document.getElementById("keg-jadwal").value.trim();
+    const tanggalIso = document.getElementById("keg-jadwal").value;
     const waktu = document.getElementById("keg-waktu").value.trim();
     const lokasi = document.getElementById("keg-lokasi").value.trim();
+
+    // Tanggal wajib hari ini atau setelahnya (validasi bentuk bebas ISBN browser).
+    const today = this.getLocalTodayISO();
+    if (!tanggalIso) {
+      HavalandUtils.showToast("Tanggal Kosong", "Pilih hari & tanggal pelaksanaan.", "warning");
+      return;
+    }
+    if (tanggalIso < today) {
+      HavalandUtils.showToast("Tanggal Lampau", "Tanggal sudah lewat tidak bisa dipakai. Pilih hari ini atau tanggal mendatang.", "error");
+      return;
+    }
+    if (!waktu) {
+      HavalandUtils.showToast("Jam Kosong", "Pilih waktu / pukul pelaksanaan (format 24 jam).", "warning");
+      return;
+    }
+    const jadwal = this.formatAgendaTanggal(tanggalIso);
     const pj = document.getElementById("keg-pj").value.trim();
     const deskripsi = document.getElementById("keg-deskripsi").value.trim();
 
@@ -3015,7 +3220,7 @@ END:VCALENDAR`;
       tipe: status.includes("Rutin") ? "Rutin" : "Agenda Khusus",
       kategori: kategori,
       judul: nama,
-      waktuNext: `${jadwal} • ${waktu}`,
+      waktuNext: `${jadwal} • ${waktu} WIB`,
       lokasi: lokasi,
       koordinator: pj,
       frekuensi: status,
@@ -3037,6 +3242,8 @@ END:VCALENDAR`;
     this.renderBerandaHighlights();
     this.closeModal("modal-tambah-kegiatan");
     document.getElementById("form-tambah-kegiatan").reset();
+    this.resetTimeRangePicker(true);
+    this.onKegDateChange();
 
     if (typeof HavalandBackup !== "undefined") HavalandBackup.autoSnapshot();
     HavalandUtils.showToast("Agenda Ditambahkan", `Agenda '${nama}' dicatat oleh ${user.nama}!`, "success");

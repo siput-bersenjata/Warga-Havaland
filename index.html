@@ -2037,12 +2037,53 @@
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
             <div class="form-group">
               <label class="form-label" for="keg-jadwal">Hari & Tanggal:</label>
-              <input type="text" id="keg-jadwal" class="form-control" placeholder="Contoh: Minggu, 27 Sep 2026"
-                required>
+              <input type="date" id="keg-jadwal" class="form-control" required
+                onchange="HavalandApp.onKegDateChange()">
+              <div class="form-hint" id="keg-jadwal-hint">Tanggal lampau tidak bisa dipilih.</div>
             </div>
-            <div class="form-group">
-              <label class="form-label" for="keg-waktu">Waktu / Pukul:</label>
-              <input type="text" id="keg-waktu" class="form-control" placeholder="Contoh: 07.30 - 10.00 WIB" required>
+            <div class="form-group" style="position: relative;">
+              <label class="form-label" for="keg-waktu-trigger">Waktu / Pukul (24 Jam):</label>
+              <button type="button" id="keg-waktu-trigger" class="form-control time-trigger"
+                onclick="HavalandApp.toggleTimeRangePicker()" aria-haspopup="dialog" aria-expanded="false">
+                <span id="keg-waktu-label" style="color: var(--text-muted);">Pilih jam mulai - selesai</span>
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                    d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+              </button>
+              <input type="hidden" id="keg-waktu">
+
+              <!-- Pemilih jam 24-jam yang bisa di-scroll -->
+              <div id="keg-time-popover" class="time-popover" role="dialog" aria-label="Pilih jam" hidden>
+                <div class="time-popover-groups">
+                  <div class="time-group">
+                    <div class="time-group-head">Mulai</div>
+                    <div class="time-cols">
+                      <div class="time-col" id="tp-start-hour" data-kind="start-hour" aria-label="Jam mulai"></div>
+                      <span class="time-colon">:</span>
+                      <div class="time-col" id="tp-start-min" data-kind="start-min" aria-label="Menit mulai"></div>
+                    </div>
+                  </div>
+                  <div class="time-group">
+                    <div class="time-group-head">Selesai <span class="time-optional">(opsional)</span></div>
+                    <div class="time-cols">
+                      <div class="time-col" id="tp-end-hour" data-kind="end-hour" aria-label="Jam selesai"></div>
+                      <span class="time-colon">:</span>
+                      <div class="time-col" id="tp-end-min" data-kind="end-min" aria-label="Menit selesai"></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="time-popover-preview" id="tp-preview">--.-- WIB</div>
+                <div class="time-popover-footer">
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="HavalandApp.resetTimeRangePicker()">Kosongkan</button>
+                  <div style="display: flex; gap: 0.4rem;">
+                    <button type="button" class="btn btn-secondary btn-sm"
+                      onclick="HavalandApp.closeTimeRangePicker()">Batal</button>
+                    <button type="button" class="btn btn-primary btn-sm"
+                      onclick="HavalandApp.applyTimeRangePicker()">Terapkan</button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
