@@ -82,6 +82,32 @@ module.exports = async function handler(req, res) {
         });
       }
 
+      if (body.action === 'validasi') {
+        const { periode, wargaId, trxId } = body;
+        if (!/^\d{4}-\d{2}$/.test(String(periode || ''))) {
+          return safeErrorResponse(res, 400, 'Format periode harus YYYY-MM.');
+        }
+        if (!wargaId || !trxId) {
+          return safeErrorResponse(res, 400, 'Parameter wargaId dan trxId wajib diisi.');
+        }
+        const result = await store.validasiIuranDariBukuKas({
+          periode,
+          wargaId,
+          trxId,
+          actorName: user.nama || user.username
+        });
+        if (result.conflict) {
+          return res.status(409).json({ success: false, error: result.message });
+        }
+        return res.status(200).json({
+          success: true,
+          version: result.version,
+          data: result.data,
+          trxId: result.trxId,
+          message: 'Iuran tervalidasi dari Buku Kas tanpa membuat transaksi baru.'
+        });
+      }
+
       const { periode, wargaId, jenis = 'gabungan', lunas, nominal, tanggal } = body;
       if (!/^\d{4}-\d{2}$/.test(String(periode || ''))) {
         return safeErrorResponse(res, 400, 'Format periode harus YYYY-MM.');

@@ -5257,3 +5257,42 @@ textarea.form-control {
   font-size: 0.88rem;
   color: var(--text-primary);
 }
+
+.ei-validasi-box {
+  border: 1px solid rgba(13, 148, 136, 0.35);
+  background: rgba(6, 95, 70, 0.05);
+  border-radius: var(--radius-md);
+  padding: 0.8rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.ei-validasi-title { font-weight: 800; font-size: 0.9rem; color: var(--text-primary); }
+.ei-validasi-desc { font-size: 0.78rem; color: var(--text-muted); margin: 0; line-height: 1.45; }
+.ei-kandidat-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
+  background: var(--surface, var(--bg-subtle));
+  cursor: pointer;
+  margin-bottom: 0.4rem;
+}
+.ei-kandidat-item input { margin-top: 2px; width: 16px; height: 16px; flex-shrink: 0; }
+.ei-kandidat-cocok {
+  display: inline-block;
+  margin-left: 0.35rem;
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: var(--masuk, var(--accent));
+  background: rgba(16, 185, 129, 0.14);
+  border-radius: 999px;
+  padding: 1px 7px;
+  vertical-align: middle;
+}
+.ei-validasi-preview { font-size: 0.82rem; color: var(--text-secondary); line-height: 1.5; }
+.ei-validasi-preview.is-error { color: var(--danger); font-weight: 700; }
