@@ -1211,6 +1211,12 @@
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary btn-sm"
           onclick="HavalandApp.closeModal('modal-kwitansi')">Tutup</button>
+        <button type="button" id="kwt-share-btn" class="btn btn-whatsapp btn-sm"
+          onclick="HavalandApp.shareKwitansi(HavalandApp._activeKwitansiTrxId, event)"
+          title="Bagikan detail kwitansi ini ke WhatsApp">
+          <svg class="w-4 h-4 mr-1" fill="currentColor" viewBox="0 0 24 24"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.669-.699c.969.54 1.764.819 2.791.819h.005c3.18 0 5.767-2.586 5.768-5.766 0-3.18-2.587-5.765-5.773-5.765zm3.364 8.163c-.144.405-.837.774-1.17.824-.312.045-.634.055-1.921-.479-1.503-.623-2.47-2.148-2.545-2.247-.075-.1-1.01-1.344-1.01-2.564 0-1.22.639-1.82.866-2.066.227-.247.498-.309.664-.309.166 0 .332.002.477.01.155.008.363-.058.567.433.21.505.719 1.752.782 1.88.063.128.105.279.021.446-.084.167-.126.27-.25.417-.125.148-.263.33-.375.443-.125.125-.255.261-.11.51.145.249.645 1.066 1.385 1.725.952.848 1.755 1.111 2.004 1.236.249.125.395.104.541-.063.146-.167.625-.729.791-.979.166-.25.332-.208.562-.125.229.083 1.458.687 1.708.812.25.125.417.188.479.292.062.104.062.604-.082 1.009z"/></svg>
+          Bagikan
+        </button>
         <a id="kwt-download-btn" class="btn btn-secondary btn-sm" href="#" download="kwitansi.jpg"
           style="display: none;">Unduh Foto</a>
         <button type="button" id="kwt-print-btn" class="btn btn-primary btn-sm" onclick="window.print()"
@@ -1607,8 +1613,12 @@
 
           <div class="form-group" style="margin-bottom: 0;">
             <label class="form-label" for="new-trx-bukti-foto-input">Foto Kwitansi / Nota (Opsional):</label>
-            <input type="file" id="new-trx-bukti-foto-input" accept="image/*" class="form-control"
-              onchange="HavalandApp.handleTrxPhotoSelect('new', event)">
+            <div id="new-trx-photo-dropzone" class="trx-photo-dropzone">
+              <input type="file" id="new-trx-bukti-foto-input" accept="image/*" class="form-control"
+                onchange="HavalandApp.handleTrxPhotoSelect('new', event)">
+              <p class="trx-photo-drop-hint"><strong>Tempel (Ctrl+V / Cmd+V)</strong> atau seret gambar ke sini. Bisa juga pilih
+                file lewat tombol di atas.</p>
+            </div>
             <input type="hidden" id="new-trx-bukti-foto">
             <p class="trx-photo-help">Kosongkan jika belum ada kwitansi fisik. Foto dikompresi otomatis ke ukuran jauh
               lebih ringan tanpa mengurangi ketajaman.</p>
@@ -2748,8 +2758,12 @@
 
           <div class="form-group" style="margin-bottom: 0;">
             <label class="form-label" for="edit-trx-bukti-foto-input">Foto Kwitansi / Nota (Opsional):</label>
-            <input type="file" id="edit-trx-bukti-foto-input" accept="image/*" class="form-control"
-              onchange="HavalandApp.handleTrxPhotoSelect('edit', event)">
+            <div id="edit-trx-photo-dropzone" class="trx-photo-dropzone">
+              <input type="file" id="edit-trx-bukti-foto-input" accept="image/*" class="form-control"
+                onchange="HavalandApp.handleTrxPhotoSelect('edit', event)">
+              <p class="trx-photo-drop-hint"><strong>Tempel (Ctrl+V / Cmd+V)</strong> atau seret gambar ke sini. Bisa juga pilih
+                file lewat tombol di atas.</p>
+            </div>
             <input type="hidden" id="edit-trx-bukti-foto">
             <p class="trx-photo-help">Unggah foto kwitansi asli (otomatis dikompresi ringan & tetap tajam), atau hapus
               foto jika belum tersedia.</p>

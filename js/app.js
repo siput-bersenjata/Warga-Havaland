@@ -50,6 +50,7 @@ const HavalandApp = {
     this.populateRumahDropdown();
     this.initAutocomplete();
     this.initDateInputs();
+    this.initTrxPhotoIntake();
     HavalandUtils.bindRupiahInputs(document);
 
     // Coba hubungkan ke Cloud Database Neon PostgreSQL & mulai sinkronisasi realtime
@@ -62,19 +63,34 @@ const HavalandApp = {
       this.activeFinanceSubTab = savedSubTab;
     }
     const validTabs = ["beranda", "keuangan", "iuran", "kas", "rincian", "kegiatan", "warga", "kontak"];
-    const initialHash = window.location.hash.replace("#", "");
+    const initialRoute = this.parseRouteHash(window.location.hash);
     const savedTab = localStorage.getItem("havaland_last_tab");
-    const targetInitialTab = validTabs.includes(initialHash) ? initialHash : (validTabs.includes(savedTab) ? savedTab : "beranda");
+    const targetInitialTab = validTabs.includes(initialRoute.tab)
+      ? initialRoute.tab
+      : (validTabs.includes(savedTab) ? savedTab : "beranda");
+    if (initialRoute.params.trx) {
+      this._pendingKwitansiTrxId = initialRoute.params.trx;
+      this.schedulePendingKwitansiFallback();
+    }
     if (targetInitialTab !== "beranda") {
       this.navigate(targetInitialTab, false);
     }
+    this.tryOpenPendingKwitansi();
 
     // Listener URL hash & popstate
     window.addEventListener("hashchange", () => {
-      const hash = window.location.hash.replace("#", "");
-      if (hash && validTabs.includes(hash)) {
-        this.navigate(hash, false);
+      const route = this.parseRouteHash(window.location.hash);
+      if (route.params.trx) {
+        if (this._activeKwitansiTrxId && route.params.trx !== this._activeKwitansiTrxId) {
+          this.closeModal("modal-kwitansi");
+        }
+        this._pendingKwitansiTrxId = route.params.trx;
+        this.schedulePendingKwitansiFallback();
       }
+      if (route.tab && validTabs.includes(route.tab)) {
+        this.navigate(route.tab, false);
+      }
+      this.tryOpenPendingKwitansi();
     });
 
     // Keyboard ESC to close modals and lightbox
@@ -389,6 +405,7 @@ const HavalandApp = {
       if (typeof HavalandProposals !== "undefined") {
         HavalandProposals.renderSlider();
       }
+      this.tryOpenPendingKwitansi();
     } catch (e) {
       if (!this.isCloudConnected) {
         console.log("Berjalan dalam mode lokal / offline.");
@@ -671,17 +688,123 @@ const HavalandApp = {
   handleTrxPhotoSelect(prefix, event) {
     const file = event?.target?.files?.[0];
     if (!file) return;
+    this.processTrxPhotoFile(prefix, file, "file");
+  },
+
+  // Ambil file gambar pertama dari clipboard / drag & drop
+  getImageFileFromEvent(event) {
+    const dt = event?.clipboardData || event?.dataTransfer;
+    if (!dt) return null;
+    const items = dt.items ? Array.from(dt.items) : [];
+    for (const item of items) {
+      if (item.kind === "file" && String(item.type || "").startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) return file;
+      }
+    }
+    const files = dt.files ? Array.from(dt.files) : [];
+    return files.find(f => f && String(f.type || "").startsWith("image/")) || null;
+  },
+
+  eventHasImagePayload(event) {
+    const dt = event?.dataTransfer || event?.clipboardData;
+    if (!dt) return false;
+    if (dt.types && Array.from(dt.types).includes("Files")) return true;
+    return Boolean(this.getImageFileFromEvent(event));
+  },
+
+  // Proses foto kwitansi dari file, tempel clipboard, atau seret file
+  processTrxPhotoFile(prefix, file, source = "file") {
+    if (!file || !file.type || !file.type.startsWith("image/")) {
+      HavalandUtils.showToast("File Tidak Valid", "Gunakan gambar JPG, PNG, atau WebP untuk foto kwitansi.", "warning");
+      return;
+    }
+    const sourceLabel = source === "paste"
+      ? "dari clipboard"
+      : source === "drop"
+        ? "hasil seret file"
+        : "dari perangkat";
+
     this.compressImageFile(
       file,
       { maxWidth: 1280, maxHeight: 1280, quality: 0.84, targetLength: 320000, maxLength: 750000, preferWebp: true },
       (dataUrl, meta) => {
         this.setTrxPhotoPreview(prefix, dataUrl, meta);
         const detail = meta
-          ? `Ukuran dioptimalkan ${this.formatByteSize(meta.originalBytes)} -> ${this.formatByteSize(meta.compressedBytes)} (${meta.formatLabel}).`
-          : "Foto kwitansi berhasil dimuat dan dikompresi.";
+          ? `Gambar ${sourceLabel} dioptimalkan ${this.formatByteSize(meta.originalBytes)} -> ${this.formatByteSize(meta.compressedBytes)} (${meta.formatLabel}).`
+          : `Foto kwitansi ${sourceLabel} berhasil dimuat dan dikompresi.`;
         HavalandUtils.showToast("Foto Kwitansi Siap", detail, "success");
+        const previewBox = document.getElementById(`${prefix}-trx-photo-preview-box`);
+        if (previewBox && previewBox.scrollIntoView) {
+          previewBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        }
       }
     );
+  },
+
+  getActiveTrxPhotoPrefix() {
+    if (document.getElementById("modal-edit-transaksi")?.classList.contains("active")) return "edit";
+    if (document.getElementById("modal-tambah-trx")?.classList.contains("active")) return "new";
+    return null;
+  },
+
+  // Dukungan tempel (Ctrl+V) & seret file untuk foto kwitansi di modal transaksi
+  initTrxPhotoIntake() {
+    const zones = [
+      { id: "new-trx-photo-dropzone", prefix: "new" },
+      { id: "edit-trx-photo-dropzone", prefix: "edit" }
+    ];
+
+    zones.forEach(({ id, prefix }) => {
+      const zone = document.getElementById(id);
+      if (!zone) return;
+      const setActive = (active) => zone.classList.toggle("is-dragover", active);
+
+      zone.addEventListener("dragenter", (e) => {
+        if (!this.eventHasImagePayload(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setActive(true);
+      });
+      zone.addEventListener("dragover", (e) => {
+        if (!this.eventHasImagePayload(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+        setActive(true);
+      });
+      zone.addEventListener("dragleave", (e) => {
+        e.preventDefault();
+        if (!zone.contains(e.relatedTarget)) setActive(false);
+      });
+      zone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setActive(false);
+        const file = this.getImageFileFromEvent(e);
+        if (file) this.processTrxPhotoFile(prefix, file, "drop");
+      });
+    });
+
+    document.addEventListener("paste", (e) => {
+      const prefix = this.getActiveTrxPhotoPrefix();
+      if (!prefix) return;
+      const file = this.getImageFileFromEvent(e);
+      if (!file) return;
+
+      // Jangan rebut paste teks biasa saat kursor berada di kolom teks
+      const target = e.target;
+      const isTextField = Boolean(target && (
+        (target.tagName === "TEXTAREA") ||
+        target.isContentEditable ||
+        (target.tagName === "INPUT" && target.type !== "file")
+      ));
+      const hasTextPayload = Boolean(e.clipboardData && Array.from(e.clipboardData.types || []).includes("text/plain"));
+      if (isTextField && hasTextPayload) return;
+
+      e.preventDefault();
+      this.processTrxPhotoFile(prefix, file, "paste");
+    });
   },
 
   sortTransaksiList() {
@@ -894,6 +1017,47 @@ const HavalandApp = {
     if (subTab === "buku-kas") {
       this.filterTransaksi();
     }
+  },
+
+  // Parse hash rute: mendukung format lama (#keuangan) dan deep link (#arus-kas?trx=TRX-...)
+  parseRouteHash(rawHash = window.location.hash) {
+    const clean = String(rawHash || "").replace(/^#/, "");
+    const [rawTab = "", rawQuery = ""] = clean.split("?");
+    const params = {};
+    if (rawQuery) {
+      new URLSearchParams(rawQuery).forEach((value, key) => {
+        params[key] = value;
+      });
+    }
+    const aliases = { "arus-kas": "rincian", "buku-kas": "rincian" };
+    return { tab: aliases[rawTab] || rawTab, params };
+  },
+
+  // Buka kwitansi yang dituju deep link setelah data transaksi tersedia (lokal/cloud)
+  tryOpenPendingKwitansi() {
+    const trxId = this._pendingKwitansiTrxId;
+    if (!trxId) return false;
+    const trx = (HavalandData.transaksi || []).find(t => t.id === trxId);
+    if (!trx) return false;
+    clearTimeout(this._pendingKwitansiTimer);
+    this._pendingKwitansiTrxId = null;
+    this.openKwitansi(trx.id);
+    return true;
+  },
+
+  schedulePendingKwitansiFallback() {
+    clearTimeout(this._pendingKwitansiTimer);
+    if (!this._pendingKwitansiTrxId) return;
+    this._pendingKwitansiTimer = setTimeout(() => {
+      if (!this._pendingKwitansiTrxId) return;
+      const trxId = this._pendingKwitansiTrxId;
+      this._pendingKwitansiTrxId = null;
+      HavalandUtils.showToast(
+        "Kwitansi Tidak Ditemukan",
+        `Transaksi ${trxId} tidak tersedia atau tautan sudah tidak berlaku.`,
+        "warning"
+      );
+    }, 10000);
   },
 
   // Router Navigasi Tab (6 Tab Utama + backward-compatible #kas & #rincian)
@@ -1549,6 +1713,9 @@ const HavalandApp = {
                     <svg class="w-4 h-4 mr-1 ${hasPhoto ? 'text-emerald-600' : ''}" style="${hasPhoto ? '' : 'color: var(--text-muted);'}" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
                     ${hasPhoto ? 'Foto Kwitansi' : 'Kwitansi'}
                   </button>
+                  <button class="btn btn-whatsapp btn-sm" style="padding: 4px 6px;" onclick="HavalandApp.shareKwitansi('${e(t.id)}', event)" title="Bagikan detail kwitansi ke WhatsApp" aria-label="Bagikan kwitansi ${e(t.id)}">
+                    <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.669-.699c.969.54 1.764.819 2.791.819h.005c3.18 0 5.767-2.586 5.768-5.766 0-3.18-2.587-5.765-5.773-5.765zm3.364 8.163c-.144.405-.837.774-1.17.824-.312.045-.634.055-1.921-.479-1.503-.623-2.47-2.148-2.545-2.247-.075-.1-1.01-1.344-1.01-2.564 0-1.22.639-1.82.866-2.066.227-.247.498-.309.664-.309.166 0 .332.002.477.01.155.008.363-.058.567.433.21.505.719 1.752.782 1.88.063.128.105.279.021.446-.084.167-.126.27-.25.417-.125.148-.263.33-.375.443-.125.125-.255.261-.11.51.145.249.645 1.066 1.385 1.725.952.848 1.755 1.111 2.004 1.236.249.125.395.104.541-.063.146-.167.625-.729.791-.979.166-.25.332-.208.562-.125.229.083 1.458.687 1.708.812.25.125.417.188.479.292.062.104.062.604-.082 1.009z"/></svg>
+                  </button>
                   ${canEditKas ? `
                   <button class="btn btn-secondary btn-sm" style="padding: 4px 6px;" onclick="HavalandApp.openEditTransaksiModal('${e(t.id)}', event)" title="Edit Transaksi">
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
@@ -1610,6 +1777,9 @@ const HavalandApp = {
                 </div>
                 <div style="display: flex; gap: 4px; align-items: center; justify-content: flex-end; margin-top: 4px;">
                   <span class="badge ${hasPhoto ? 'badge-success' : 'badge-secondary'}">${hasPhoto ? 'Foto Kwitansi' : 'Kwitansi'}</span>
+                  <button type="button" class="btn btn-whatsapp btn-sm" style="padding: 2px 6px;" onclick="HavalandApp.shareKwitansi('${e2(t.id)}', event)" title="Bagikan detail kwitansi ke WhatsApp" aria-label="Bagikan kwitansi ${e2(t.id)}">
+                    <svg class="w-3.5 h-3.5" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.669-.699c.969.54 1.764.819 2.791.819h.005c3.18 0 5.767-2.586 5.768-5.766 0-3.18-2.587-5.765-5.773-5.765zm3.364 8.163c-.144.405-.837.774-1.17.824-.312.045-.634.055-1.921-.479-1.503-.623-2.47-2.148-2.545-2.247-.075-.1-1.01-1.344-1.01-2.564 0-1.22.639-1.82.866-2.066.227-.247.498-.309.664-.309.166 0 .332.002.477.01.155.008.363-.058.567.433.21.505.719 1.752.782 1.88.063.128.105.279.021.446-.084.167-.126.27-.25.417-.125.148-.263.33-.375.443-.125.125-.255.261-.11.51.145.249.645 1.066 1.385 1.725.952.848 1.755 1.111 2.004 1.236.249.125.395.104.541-.063.146-.167.625-.729.791-.979.166-.25.332-.208.562-.125.229.083 1.458.687 1.708.812.25.125.417.188.479.292.062.104.062.604-.082 1.009z"/></svg>
+                  </button>
                   ${canEditKas ? `
                   <button type="button" class="btn btn-secondary btn-sm" style="padding: 2px 6px;" onclick="HavalandApp.openEditTransaksiModal('${e2(t.id)}', event)" title="Edit Transaksi">
                     <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
@@ -1782,6 +1952,61 @@ const HavalandApp = {
     setTimeout(() => {
       document.getElementById("edit-trx-bukti-foto-input")?.focus();
     }, 150);
+  },
+
+  // Tautan publik yang langsung membuka detail kwitansi transaksi tertentu
+  getKwitansiShareUrl(trxId) {
+    const base = `${window.location.origin}${window.location.pathname}`;
+    return `${base}#arus-kas?trx=${encodeURIComponent(trxId)}`;
+  },
+
+  buildKwitansiShareText(trx, url = this.getKwitansiShareUrl(trx.id)) {
+    const isMasuk = trx.jenis === "masuk";
+    const nominalText = `${isMasuk ? "+" : "-"} ${HavalandUtils.formatRupiah(trx.nominal)}`;
+    const hasPhoto = Boolean(trx.hasBuktiFoto || (trx.buktiFoto && String(trx.buktiFoto).trim()));
+    const lines = [
+      "🧾 *KWITANSI KAS RT 04 HAVALAND*",
+      "",
+      `No. Transaksi: ${trx.id}`,
+      `Tanggal: ${HavalandUtils.formatTanggal(trx.tanggal)}`,
+      `Uraian: ${trx.uraian || "-"}`,
+      `Kategori: ${trx.kategori || "-"}`,
+      `Nominal: ${nominalText}`,
+      `Metode: ${trx.metode || "-"}`,
+      `PJ: ${trx.pj || "-"}`,
+      `Ref. Nota: ${trx.bukti || "-"}`
+    ];
+    if (trx.isBackdate) {
+      lines.push(`Catatan Input: ${trx.backdateNote || trx.catatan || "Input backdate"}`);
+    }
+    lines.push(
+      "",
+      hasPhoto ? "📎 Bukti kwitansi: TERSEDIA (foto/nota)" : "📎 Bukti kwitansi: belum diunggah",
+      `🔗 Buka detail kwitansi: ${url}`,
+      "",
+      "_Dikirim dari Portal Warga Havaland RT 04 / RW 08._"
+    );
+    return lines.join("\n");
+  },
+
+  shareKwitansi(trxId, event) {
+    if (event) event.stopPropagation();
+    const trx = (HavalandData.transaksi || []).find(t => t.id === trxId);
+    if (!trx) {
+      HavalandUtils.showToast("Transaksi Tidak Ditemukan", "Kwitansi tidak tersedia untuk dibagikan.", "warning");
+      return;
+    }
+    const url = this.getKwitansiShareUrl(trx.id);
+    const text = this.buildKwitansiShareText(trx, url);
+
+    if (navigator.share) {
+      navigator.share({ title: `Kwitansi ${trx.id} - Havaland`, text }).catch(err => {
+        if (err && err.name === "AbortError") return;
+        window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+      });
+      return;
+    }
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
   },
 
   // =========================================================================

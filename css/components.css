@@ -2377,6 +2377,31 @@
   color: var(--text-muted);
 }
 
+.trx-photo-dropzone {
+  margin-top: 0.35rem;
+  padding: 0.55rem;
+  border: 1.5px dashed var(--surface-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.trx-photo-dropzone.is-dragover {
+  border-color: var(--primary);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.trx-photo-drop-hint {
+  margin: 0.4rem 0 0;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.trx-photo-drop-hint strong {
+  color: var(--primary);
+}
+
 .trx-photo-upload-preview {
   margin-top: 0.6rem;
   padding: 0.65rem;
