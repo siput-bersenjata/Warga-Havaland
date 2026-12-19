@@ -1614,10 +1614,14 @@
           <div class="form-group" style="margin-bottom: 0;">
             <label class="form-label" for="new-trx-bukti-foto-input">Foto Kwitansi / Nota (Opsional):</label>
             <div id="new-trx-photo-dropzone" class="trx-photo-dropzone">
-              <input type="file" id="new-trx-bukti-foto-input" accept="image/*" class="form-control"
+              <input type="file" id="new-trx-bukti-foto-input" accept="image/*" class="trx-photo-file-input"
                 onchange="HavalandApp.handleTrxPhotoSelect('new', event)">
-              <p class="trx-photo-drop-hint"><strong>Tempel (Ctrl+V / Cmd+V)</strong> atau seret gambar ke sini. Bisa juga pilih
-                file lewat tombol di atas.</p>
+              <label for="new-trx-bukti-foto-input" class="btn btn-secondary btn-sm trx-photo-pick-btn">
+                <svg class="w-3.5 h-3.5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                Pilih Gambar
+              </label>
+              <span id="new-trx-file-name" class="trx-photo-file-name">Belum ada file dipilih</span>
+              <p class="trx-photo-drop-hint"><strong>Tempel (Ctrl+V / Cmd+V)</strong> atau seret gambar ke sini.</p>
             </div>
             <input type="hidden" id="new-trx-bukti-foto">
             <p class="trx-photo-help">Kosongkan jika belum ada kwitansi fisik. Foto dikompresi otomatis ke ukuran jauh
@@ -2759,10 +2763,14 @@
           <div class="form-group" style="margin-bottom: 0;">
             <label class="form-label" for="edit-trx-bukti-foto-input">Foto Kwitansi / Nota (Opsional):</label>
             <div id="edit-trx-photo-dropzone" class="trx-photo-dropzone">
-              <input type="file" id="edit-trx-bukti-foto-input" accept="image/*" class="form-control"
+              <input type="file" id="edit-trx-bukti-foto-input" accept="image/*" class="trx-photo-file-input"
                 onchange="HavalandApp.handleTrxPhotoSelect('edit', event)">
-              <p class="trx-photo-drop-hint"><strong>Tempel (Ctrl+V / Cmd+V)</strong> atau seret gambar ke sini. Bisa juga pilih
-                file lewat tombol di atas.</p>
+              <label for="edit-trx-bukti-foto-input" class="btn btn-secondary btn-sm trx-photo-pick-btn">
+                <svg class="w-3.5 h-3.5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                Pilih Gambar
+              </label>
+              <span id="edit-trx-file-name" class="trx-photo-file-name">Belum ada file dipilih</span>
+              <p class="trx-photo-drop-hint"><strong>Tempel (Ctrl+V / Cmd+V)</strong> atau seret gambar ke sini.</p>
             </div>
             <input type="hidden" id="edit-trx-bukti-foto">
             <p class="trx-photo-help">Unggah foto kwitansi asli (otomatis dikompresi ringan & tetap tajam), atau hapus

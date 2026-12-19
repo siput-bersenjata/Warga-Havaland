@@ -658,9 +658,14 @@ const HavalandApp = {
     const previewBox = document.getElementById(`${prefix}-trx-photo-preview-box`);
     const previewImg = document.getElementById(`${prefix}-trx-photo-preview-img`);
     const metaEl = document.getElementById(`${prefix}-trx-photo-meta`);
+    const fileNameEl = document.getElementById(`${prefix}-trx-file-name`);
 
     if (hiddenInput) hiddenInput.value = cleanUrl;
     if (!cleanUrl && fileInput) fileInput.value = "";
+    if (fileNameEl) {
+      if (!cleanUrl) fileNameEl.textContent = "Belum ada file dipilih";
+      else if (!meta) fileNameEl.textContent = "Foto kwitansi tersimpan";
+    }
     if (previewImg) {
       if (cleanUrl) {
         previewImg.src = cleanUrl;
@@ -724,6 +729,11 @@ const HavalandApp = {
       : source === "drop"
         ? "hasil seret file"
         : "dari perangkat";
+
+    const fileNameEl = document.getElementById(`${prefix}-trx-file-name`);
+    if (fileNameEl) {
+      fileNameEl.textContent = file.name || (source === "paste" ? "Gambar dari clipboard" : "Gambar siap diproses");
+    }
 
     this.compressImageFile(
       file,
