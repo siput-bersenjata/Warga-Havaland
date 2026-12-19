@@ -1723,7 +1723,7 @@ const HavalandApp = {
                     <svg class="w-4 h-4 mr-1 ${hasPhoto ? 'text-emerald-600' : ''}" style="${hasPhoto ? '' : 'color: var(--text-muted);'}" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
                     ${hasPhoto ? 'Foto Kwitansi' : 'Kwitansi'}
                   </button>
-                  <button class="btn btn-whatsapp btn-sm" style="padding: 4px 6px;" onclick="HavalandApp.shareKwitansi('${e(t.id)}', event)" title="Bagikan detail kwitansi ke WhatsApp" aria-label="Bagikan kwitansi ${e(t.id)}">
+                  <button class="btn btn-whatsapp btn-sm" style="padding: 4px 6px;" onclick="HavalandApp.shareKwitansi('${e(t.id)}', event)" title="Salin tautan kwitansi" aria-label="Salin tautan kwitansi ${e(t.id)}">
                     <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.669-.699c.969.54 1.764.819 2.791.819h.005c3.18 0 5.767-2.586 5.768-5.766 0-3.18-2.587-5.765-5.773-5.765zm3.364 8.163c-.144.405-.837.774-1.17.824-.312.045-.634.055-1.921-.479-1.503-.623-2.47-2.148-2.545-2.247-.075-.1-1.01-1.344-1.01-2.564 0-1.22.639-1.82.866-2.066.227-.247.498-.309.664-.309.166 0 .332.002.477.01.155.008.363-.058.567.433.21.505.719 1.752.782 1.88.063.128.105.279.021.446-.084.167-.126.27-.25.417-.125.148-.263.33-.375.443-.125.125-.255.261-.11.51.145.249.645 1.066 1.385 1.725.952.848 1.755 1.111 2.004 1.236.249.125.395.104.541-.063.146-.167.625-.729.791-.979.166-.25.332-.208.562-.125.229.083 1.458.687 1.708.812.25.125.417.188.479.292.062.104.062.604-.082 1.009z"/></svg>
                   </button>
                   ${canEditKas ? `
@@ -1787,7 +1787,7 @@ const HavalandApp = {
                 </div>
                 <div style="display: flex; gap: 4px; align-items: center; justify-content: flex-end; margin-top: 4px;">
                   <span class="badge ${hasPhoto ? 'badge-success' : 'badge-secondary'}">${hasPhoto ? 'Foto Kwitansi' : 'Kwitansi'}</span>
-                  <button type="button" class="btn btn-whatsapp btn-sm" style="padding: 2px 6px;" onclick="HavalandApp.shareKwitansi('${e2(t.id)}', event)" title="Bagikan detail kwitansi ke WhatsApp" aria-label="Bagikan kwitansi ${e2(t.id)}">
+                  <button type="button" class="btn btn-whatsapp btn-sm" style="padding: 2px 6px;" onclick="HavalandApp.shareKwitansi('${e2(t.id)}', event)" title="Salin tautan kwitansi" aria-label="Salin tautan kwitansi ${e2(t.id)}">
                     <svg class="w-3.5 h-3.5" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.669-.699c.969.54 1.764.819 2.791.819h.005c3.18 0 5.767-2.586 5.768-5.766 0-3.18-2.587-5.765-5.773-5.765zm3.364 8.163c-.144.405-.837.774-1.17.824-.312.045-.634.055-1.921-.479-1.503-.623-2.47-2.148-2.545-2.247-.075-.1-1.01-1.344-1.01-2.564 0-1.22.639-1.82.866-2.066.227-.247.498-.309.664-.309.166 0 .332.002.477.01.155.008.363-.058.567.433.21.505.719 1.752.782 1.88.063.128.105.279.021.446-.084.167-.126.27-.25.417-.125.148-.263.33-.375.443-.125.125-.255.261-.11.51.145.249.645 1.066 1.385 1.725.952.848 1.755 1.111 2.004 1.236.249.125.395.104.541-.063.146-.167.625-.729.791-.979.166-.25.332-.208.562-.125.229.083 1.458.687 1.708.812.25.125.417.188.479.292.062.104.062.604-.082 1.009z"/></svg>
                   </button>
                   ${canEditKas ? `
@@ -1970,36 +1970,7 @@ const HavalandApp = {
     return `${window.location.origin}${basePath}kwitansi/${encodeURIComponent(trxId)}`;
   },
 
-  buildKwitansiShareText(trx, url = this.getKwitansiShareUrl(trx.id)) {
-    const isMasuk = trx.jenis === "masuk";
-    const nominalText = `${isMasuk ? "+" : "-"} ${HavalandUtils.formatRupiah(trx.nominal)}`;
-    const hasPhoto = Boolean(trx.hasBuktiFoto || (trx.buktiFoto && String(trx.buktiFoto).trim()));
-    const lines = [
-      "🧾 *KWITANSI KAS RT 04 HAVALAND*",
-      "",
-      `No. Transaksi: ${trx.id}`,
-      `Tanggal: ${HavalandUtils.formatTanggal(trx.tanggal)}`,
-      `Uraian: ${trx.uraian || "-"}`,
-      `Kategori: ${trx.kategori || "-"}`,
-      `Nominal: ${nominalText}`,
-      `Metode: ${trx.metode || "-"}`,
-      `PJ: ${trx.pj || "-"}`,
-      `Ref. Nota: ${trx.bukti || "-"}`
-    ];
-    if (trx.isBackdate) {
-      lines.push(`Catatan Input: ${trx.backdateNote || trx.catatan || "Input backdate"}`);
-    }
-    lines.push(
-      "",
-      hasPhoto ? "📎 Bukti kwitansi: TERSEDIA (foto/nota)" : "📎 Bukti kwitansi: belum diunggah",
-      `🔗 Buka detail kwitansi: ${url}`,
-      "",
-      "_Dikirim dari Portal Warga Havaland RT 04 / RW 08._"
-    );
-    return lines.join("\n");
-  },
-
-  shareKwitansi(trxId, event) {
+  async shareKwitansi(trxId, event) {
     if (event) event.stopPropagation();
     const trx = (HavalandData.transaksi || []).find(t => t.id === trxId);
     if (!trx) {
@@ -2007,16 +1978,12 @@ const HavalandApp = {
       return;
     }
     const url = this.getKwitansiShareUrl(trx.id);
-    const text = this.buildKwitansiShareText(trx, url);
-
-    if (navigator.share) {
-      navigator.share({ title: `Kwitansi ${trx.id} - Havaland`, text }).catch(err => {
-        if (err && err.name === "AbortError") return;
-        window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
-      });
-      return;
+    const ok = await HavalandUtils.copyTextToClipboard(url);
+    if (ok) {
+      HavalandUtils.showToast("Tautan Disalin", "Link kwitansi siap ditempel di WhatsApp atau mana saja.", "success");
+    } else {
+      HavalandUtils.showToast("Gagal Menyalin", `Salin manual: ${url}`, "warning");
     }
-    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
   },
 
   // =========================================================================

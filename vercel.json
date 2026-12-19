@@ -6,6 +6,10 @@
       "destination": "/api/transaksi?kwitansi=$1"
     },
     {
+      "source": "/kwitansi-foto/(.*)",
+      "destination": "/api/transaksi?kwitansi=$1&foto=1"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/$1"
     }
