@@ -1,6 +1,66 @@
 const store = require('../lib/store');
 const { validateToken, isFinanceUser, setCorsHeaders, handlePreflight, safeErrorResponse, validateStringLength } = require('../lib/auth');
 const { toISODate } = require('../lib/schema');
+const { buildKwitansiShareHtml, parseImageDataUrl, getOrigin } = require('../lib/kwitansi-share');
+
+// Halaman pratinjau (Open Graph) & gambar kwitansi untuk tautan yang dibagikan.
+// Dipisah di dalam fungsi transaksi agar tidak menambah jumlah Serverless Function.
+async function handleKwitansiShare(req, res) {
+  const trxId = String((req.query && req.query.kwitansi) || '').trim();
+  const wantsFoto = String((req.query && req.query.foto) || '') === '1';
+
+  if (wantsFoto) {
+    if (!trxId || !store.isConfigured) {
+      res.statusCode = 404;
+      return res.end('Not found');
+    }
+    try {
+      await store.ensureReady();
+      const trx = await store.getTransaksiById(trxId);
+      const src = trx && typeof trx.buktiFoto === 'string' ? trx.buktiFoto.trim() : '';
+      if (!src) {
+        res.statusCode = 404;
+        return res.end('Not found');
+      }
+      if (/^https:\/\//i.test(src)) {
+        res.statusCode = 302;
+        res.setHeader('Location', src);
+        return res.end();
+      }
+      const parsed = parseImageDataUrl(src);
+      if (!parsed) {
+        res.statusCode = 415;
+        return res.end('Unsupported image');
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', parsed.mime);
+      res.setHeader('Content-Length', parsed.buffer.length);
+      res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.end(parsed.buffer);
+    } catch (_) {
+      res.statusCode = 500;
+      return res.end('Error');
+    }
+  }
+
+  const origin = getOrigin(req.headers || {});
+  let trx = null;
+  if (trxId && store.isConfigured) {
+    try {
+      await store.ensureReady();
+      trx = await store.getTransaksiById(trxId);
+    } catch (_) {
+      trx = null;
+    }
+  }
+  const html = buildKwitansiShareHtml(trx, { origin, trxId });
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=86400');
+  if (req.method === 'HEAD') return res.end();
+  return res.end(html);
+}
 
 function validateBuktiFoto(val) {
   if (val === undefined || val === null || val === '') return null;
@@ -15,6 +75,10 @@ function validateBuktiFoto(val) {
 }
 
 module.exports = async function handler(req, res) {
+  if (req.method === 'GET' && req.query && req.query.kwitansi) {
+    return handleKwitansiShare(req, res);
+  }
+
   res.setHeader('Content-Type', 'application/json');
   setCorsHeaders(res);
 

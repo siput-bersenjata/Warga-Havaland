@@ -3,7 +3,7 @@
   "rewrites": [
     {
       "source": "/kwitansi/(.*)",
-      "destination": "/api/kwitansi?trx=$1"
+      "destination": "/api/transaksi?kwitansi=$1"
     },
     {
       "source": "/api/(.*)",
