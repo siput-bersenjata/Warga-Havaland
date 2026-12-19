@@ -1964,10 +1964,10 @@ const HavalandApp = {
     }, 150);
   },
 
-  // Tautan publik yang langsung membuka detail kwitansi transaksi tertentu
+  // Tautan publik dengan kartu pratinjau (Open Graph) yang langsung membuka kwitansi
   getKwitansiShareUrl(trxId) {
-    const base = `${window.location.origin}${window.location.pathname}`;
-    return `${base}#arus-kas?trx=${encodeURIComponent(trxId)}`;
+    const basePath = window.location.pathname.replace(/index\.html$/, "");
+    return `${window.location.origin}${basePath}kwitansi/${encodeURIComponent(trxId)}`;
   },
 
   buildKwitansiShareText(trx, url = this.getKwitansiShareUrl(trx.id)) {

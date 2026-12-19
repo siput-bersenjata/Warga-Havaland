@@ -2,6 +2,10 @@
   "version": 2,
   "rewrites": [
     {
+      "source": "/kwitansi/(.*)",
+      "destination": "/api/kwitansi?trx=$1"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/$1"
     }
