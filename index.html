@@ -3159,7 +3159,7 @@
           <div id="edit-iuran-summary"></div>
           <div>
             <div class="ei-grid-head">
-              <span>Bulan Sudah Dibayar</span>
+              <span>Bulan Iuran (bisa pilih beberapa)</span>
               <span class="ei-year-nav">
                 <button type="button" class="btn btn-secondary btn-sm" onclick="HavalandApp.gantiTahunEditIuran(-1)">‹</button>
                 <strong id="edit-iuran-year">2026</strong>
@@ -3167,10 +3167,10 @@
               </span>
             </div>
             <div id="edit-iuran-months" class="ei-month-grid"></div>
-            <div id="edit-iuran-month-detail" class="ei-detail">Klik bulan yang sudah dibayar (hijau) untuk melihat rincian dan menghapus bila ada kelebihan bayar.</div>
+            <div id="edit-iuran-month-detail" class="ei-detail">Klik beberapa bulan (bisa lintas tahun) untuk memilih; klik lagi untuk membatalkan. Bulan hijau menampilkan rincian pembayaran.</div>
           </div>
           <div class="form-group">
-            <label for="edit-iuran-bulan" class="form-label">Bayar s/d Bulan (dari tunggakan pertama)</label>
+            <label for="edit-iuran-bulan" class="form-label">Bayar s/d Bulan (rentang cepat)</label>
             <input type="month" id="edit-iuran-bulan" class="form-control" required
               onchange="HavalandApp.onEditIuranMonthChange()">
           </div>
