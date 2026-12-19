@@ -1,7 +1,7 @@
 const store = require('../lib/store');
 const { validateToken, isFinanceUser, setCorsHeaders, handlePreflight, safeErrorResponse, validateStringLength } = require('../lib/auth');
 const { toISODate } = require('../lib/schema');
-const { buildKwitansiShareHtml, parseImageDataUrl, getOrigin } = require('../lib/kwitansi-share');
+const { buildKwitansiShareHtml, parseImageDataUrl, getOrigin, toOgFriendlyImage } = require('../lib/kwitansi-share');
 
 // Halaman pratinjau (Open Graph) & gambar kwitansi untuk tautan yang dibagikan.
 // Dipisah di dalam fungsi transaksi agar tidak menambah jumlah Serverless Function.
@@ -32,12 +32,13 @@ async function handleKwitansiShare(req, res) {
         res.statusCode = 415;
         return res.end('Unsupported image');
       }
+      const friendly = await toOgFriendlyImage(parsed.buffer, parsed.mime);
       res.statusCode = 200;
-      res.setHeader('Content-Type', parsed.mime);
-      res.setHeader('Content-Length', parsed.buffer.length);
+      res.setHeader('Content-Type', friendly.mime);
+      res.setHeader('Content-Length', friendly.buffer.length);
       res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      return res.end(parsed.buffer);
+      return res.end(friendly.buffer);
     } catch (_) {
       res.statusCode = 500;
       return res.end('Error');
