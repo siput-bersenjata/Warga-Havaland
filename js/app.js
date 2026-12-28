@@ -2573,7 +2573,6 @@ END:VCALENDAR`;
     const namaInput = document.getElementById("form-warga-nama");
     const clusterInput = document.getElementById("form-warga-cluster");
     const hunianInput = document.getElementById("form-warga-hunian");
-    const jabatanInput = document.getElementById("form-warga-jabatan");
     const jiwaInput = document.getElementById("form-warga-jiwa");
     const kontakInput = document.getElementById("form-warga-kontak");
     const platInput = document.getElementById("form-warga-plat");
@@ -2585,18 +2584,20 @@ END:VCALENDAR`;
       if (idInput) idInput.value = w.id;
       if (blokInput) blokInput.value = w.blok;
       if (namaInput) namaInput.value = w.namaKK;
-      if (clusterInput) clusterInput.value = w.cluster || `Blok ${w.blok.charAt(0)} (Jl. Havaland)`;
+      if (clusterInput) {
+        const derivedCluster = `Blok ${String(w.blok || "").charAt(0).toUpperCase()} (Jl. Havaland)`;
+        const hasClusterOption = Array.from(clusterInput.options).some(o => o.value === w.cluster);
+        clusterInput.value = hasClusterOption ? w.cluster : derivedCluster;
+      }
       if (hunianInput) hunianInput.value = w.statusHunian || "Tetap";
-      if (jabatanInput) jabatanInput.value = w.jabatan || "Warga";
       if (jiwaInput) jiwaInput.value = w.jumlahJiwa || 3;
-      if (kontakInput) kontakInput.value = w.kontak || "-";
+      if (kontakInput) kontakInput.value = (!w.kontak || w.kontak === "-") ? "" : w.kontak;
       if (platInput) platInput.value = Array.isArray(w.platKendaraan) ? w.platKendaraan.filter(p => p !== "-").join(", ") : "";
     } else {
       if (modalTitle) modalTitle.textContent = "Tambah Data Warga Baru";
       if (idInput) idInput.value = "";
       document.getElementById("form-data-warga").reset();
       if (clusterInput) clusterInput.value = "Blok D (Jl. Havaland)";
-      if (jabatanInput) jabatanInput.value = "Warga";
       if (jiwaInput) jiwaInput.value = "3";
     }
 
@@ -2615,7 +2616,8 @@ END:VCALENDAR`;
     const namaVal = document.getElementById("form-warga-nama").value.trim();
     const clusterVal = document.getElementById("form-warga-cluster").value.trim() || `Blok ${blokVal.charAt(0)} (Jl. Havaland)`;
     const hunianVal = document.getElementById("form-warga-hunian").value;
-    const jabatanVal = document.getElementById("form-warga-jabatan").value.trim() || "Warga";
+    // Peran/Jabatan tidak lagi diinput di form warga: pada edit nilai lama
+    // dipertahankan lewat spread, warga baru memakai default "Warga".
     const jiwaVal = parseInt(document.getElementById("form-warga-jiwa").value, 10) || 1;
     const kontakVal = document.getElementById("form-warga-kontak").value.trim() || "-";
     const platRaw = document.getElementById("form-warga-plat").value.trim();
@@ -2637,7 +2639,6 @@ END:VCALENDAR`;
           namaKK: namaVal,
           cluster: clusterVal,
           statusHunian: hunianVal,
-          jabatan: jabatanVal,
           jumlahJiwa: jiwaVal,
           kontak: kontakVal,
           platKendaraan: platArray
@@ -2658,7 +2659,7 @@ END:VCALENDAR`;
         cluster: clusterVal,
         namaKK: namaVal,
         statusHunian: hunianVal,
-        jabatan: jabatanVal,
+        jabatan: "Warga",
         jumlahJiwa: jiwaVal,
         kontak: kontakVal,
         platKendaraan: platArray,

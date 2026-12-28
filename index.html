@@ -2356,9 +2356,35 @@
 
           <div style="display: grid; grid-template-columns: 1.5fr 1fr; gap: 0.75rem;">
             <div class="form-group">
-              <label class="form-label" for="form-warga-cluster">Cluster / Jalan:</label>
-              <input type="text" id="form-warga-cluster" class="form-control"
-                placeholder="Contoh: Blok D (Jl. Havaland)" required>
+              <label class="form-label" for="form-warga-cluster">Pilihan Blok (Cluster):</label>
+              <select id="form-warga-cluster" class="form-control" required>
+                <option value="Blok A (Jl. Havaland)">Blok A</option>
+                <option value="Blok B (Jl. Havaland)">Blok B</option>
+                <option value="Blok C (Jl. Havaland)">Blok C</option>
+                <option value="Blok D (Jl. Havaland)" selected>Blok D</option>
+                <option value="Blok E (Jl. Havaland)">Blok E</option>
+                <option value="Blok F (Jl. Havaland)">Blok F</option>
+                <option value="Blok G (Jl. Havaland)">Blok G</option>
+                <option value="Blok H (Jl. Havaland)">Blok H</option>
+                <option value="Blok I (Jl. Havaland)">Blok I</option>
+                <option value="Blok J (Jl. Havaland)">Blok J</option>
+                <option value="Blok K (Jl. Havaland)">Blok K</option>
+                <option value="Blok L (Jl. Havaland)">Blok L</option>
+                <option value="Blok M (Jl. Havaland)">Blok M</option>
+                <option value="Blok N (Jl. Havaland)">Blok N</option>
+                <option value="Blok O (Jl. Havaland)">Blok O</option>
+                <option value="Blok P (Jl. Havaland)">Blok P</option>
+                <option value="Blok Q (Jl. Havaland)">Blok Q</option>
+                <option value="Blok R (Jl. Havaland)">Blok R</option>
+                <option value="Blok S (Jl. Havaland)">Blok S</option>
+                <option value="Blok T (Jl. Havaland)">Blok T</option>
+                <option value="Blok U (Jl. Havaland)">Blok U</option>
+                <option value="Blok V (Jl. Havaland)">Blok V</option>
+                <option value="Blok W (Jl. Havaland)">Blok W</option>
+                <option value="Blok X (Jl. Havaland)">Blok X</option>
+                <option value="Blok Y (Jl. Havaland)">Blok Y</option>
+                <option value="Blok Z (Jl. Havaland)">Blok Z</option>
+              </select>
             </div>
             <div class="form-group">
               <label class="form-label" for="form-warga-hunian">Status Hunian:</label>
@@ -2370,12 +2396,7 @@
             </div>
           </div>
 
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
-            <div class="form-group">
-              <label class="form-label" for="form-warga-jabatan">Peran / Jabatan di Lingkungan:</label>
-              <input type="text" id="form-warga-jabatan" class="form-control"
-                placeholder="Contoh: Warga, Ketua RT, Bendahara" required>
-            </div>
+          <div style="display: grid; grid-template-columns: 1fr; gap: 0.75rem;">
             <div class="form-group">
               <label class="form-label" for="form-warga-jiwa">Jumlah Jiwa (Anggota):</label>
               <input type="number" id="form-warga-jiwa" class="form-control" min="1" max="20" placeholder="Contoh: 3"
@@ -2385,11 +2406,11 @@
 
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
             <div class="form-group">
-              <label class="form-label" for="form-warga-kontak">Nomor HP / WhatsApp:</label>
+              <label class="form-label" for="form-warga-kontak">Nomor HP / WhatsApp (Opsional):</label>
               <input type="text" id="form-warga-kontak" class="form-control" placeholder="Contoh: 0812-3456-7890">
             </div>
             <div class="form-group">
-              <label class="form-label" for="form-warga-plat">Plat Kendaraan (Pisahkan koma):</label>
+              <label class="form-label" for="form-warga-plat">Plat Kendaraan (Opsional, pisahkan koma):</label>
               <input type="text" id="form-warga-plat" class="form-control" placeholder="Contoh: N 1234 AB, N 5678 CD">
             </div>
           </div>
