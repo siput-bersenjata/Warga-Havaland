@@ -3679,8 +3679,12 @@ END:VCALENDAR`;
     const months = this.monthRangeYM(startPeriode, universeEnd);
     const arrears = this.monthRangeYM(startPeriode, currentPeriode).filter(p => !isFull(p));
 
+    // Batas lunas beruntun harus mencakup bulan yang dibayar di muka
+    // (mis. Jan–Mar 2027 saat bulan berjalan Des 2026), bukan berhenti
+    // di bulan berjalan — kalau tidak pill daftar tertinggal di Des 2026
+    // padahal modal Edit sudah menampilkan "Lunas s/d Maret 2027".
     let coveredThrough = null;
-    for (const p of this.monthRangeYM(startPeriode, currentPeriode)) {
+    for (const p of this.monthRangeYM(startPeriode, universeEnd)) {
       if (isFull(p)) coveredThrough = p;
       else break;
     }
@@ -3851,7 +3855,8 @@ END:VCALENDAR`;
           // Pill menampilkan batas lunas beruntun; bila ada bulan bolong,
           // pill tidak lagi menunjuk bulan dimuka yang menyesatkan.
           const pillMonth = infoWargaBaris.coveredThrough || lastPaid;
-          const isCurrent = pillMonth === currentNowYM && !infoWargaBaris.arrears.length;
+          // >= agar bayar di muka (pill > bulan berjalan) tetap hijau, bukan merah.
+          const isCurrent = Boolean(pillMonth) && pillMonth >= currentNowYM && !infoWargaBaris.arrears.length;
 
           const lastPaidBadge = `<span class="iuran-last-month ${isCurrent ? 'is-current' : 'is-overdue'}">${esc(pillMonth ? this.formatPeriodeShort(pillMonth) : 'Belum')}</span>`;
           const gabBadge = r.status === "lunas"
@@ -3888,8 +3893,8 @@ END:VCALENDAR`;
           const wIdAttr = esc(r.warga.id);
           const lastPju = this.getLatestPaidMonthForWarga(r.warga.id, "pju");
           const lastAir = this.getLatestPaidMonthForWarga(r.warga.id, "air");
-          const pjuIsCurrent = lastPju === currentNowYM;
-          const airIsCurrent = lastAir === currentNowYM;
+          const pjuIsCurrent = Boolean(lastPju) && lastPju >= currentNowYM;
+          const airIsCurrent = Boolean(lastAir) && lastAir >= currentNowYM;
           const gabBadge = r.status === "lunas"
             ? `<span class="badge badge-success">Lunas Penuh</span>`
             : (r.status === "sebagian" ? `<span class="badge badge-warning">Sebagian</span>` : `<span class="badge badge-danger">Belum Lunas</span>`);
@@ -4176,24 +4181,13 @@ END:VCALENDAR`;
       }
       const endPeriode = months[months.length - 1];
       const selectionLabel = this.formatPeriodeSelectionLabel(months);
-      if (modeKas) {
-        let okCount = 0;
-        for (const p of months) {
-          const ok = await this.toggleIuranLunas(wargaId, "gabungan", true, nomRaw, p, { silentToast: true });
-          if (ok) okCount++;
-          else break;
-        }
-        if (okCount) {
+      // Satu request batch untuk semua bulan (dulu: satu POST per bulan
+      // secara berurutan + render ulang penuh tiap bulan → sangat lama).
+      const okCount = await this.saveIuranBatch(wargaId, months, modeKas ? nomRaw : 0, !modeKas);
+      if (okCount) {
+        if (modeKas) {
           HavalandUtils.showToast("Tersimpan", `${okCount} bulan PJU & Air tercatat (${selectionLabel}) sebesar ${HavalandUtils.formatRupiah(okCount * nomRaw)} dan masuk Buku Kas.`, "success");
-        }
-      } else {
-        let okCount = 0;
-        for (const p of months) {
-          const ok = await this.toggleIuranLunas(wargaId, "gabungan", true, 0, p, { silentToast: true, tanpaKas: true });
-          if (ok) okCount++;
-          else break;
-        }
-        if (okCount) {
+        } else {
           const sisa = info.arrears.filter(p => p > endPeriode);
           const sisaTxt = sisa.length
             ? this.formatPeriodeRangeLabel(sisa[0], sisa[sisa.length - 1])
@@ -4206,6 +4200,69 @@ END:VCALENDAR`;
       this.renderIuranBulanan();
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = "Simpan Perubahan"; }
+    }
+  },
+
+  // Simpan banyak bulan lunas dalam satu POST /api/iuran (batch), lalu
+  // terapkan record + transaksi kas lokal dan render hanya sekali.
+  async saveIuranBatch(wargaId, months, nominal, tanpaKas) {
+    try {
+      const token = HavalandAuth.getToken();
+      const res = await fetch("/api/iuran", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          periode: months[months.length - 1],
+          periodes: months,
+          wargaId, jenis: "gabungan", lunas: true,
+          nominal: tanpaKas ? 0 : nominal, tanpaKas: Boolean(tanpaKas)
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success || !Array.isArray(json.data)) {
+        throw new Error(json.error || json.message || "Gagal menyimpan iuran.");
+      }
+      if (!Array.isArray(HavalandData.iuranBulanan)) HavalandData.iuranBulanan = [];
+      const w = (HavalandData.warga || []).find(item => item.id === wargaId) || {};
+      json.data.forEach(rec => {
+        const idx = HavalandData.iuranBulanan.findIndex(x => x.id === rec.id);
+        if (idx >= 0) HavalandData.iuranBulanan[idx] = rec;
+        else HavalandData.iuranBulanan.push(rec);
+        if (!tanpaKas) {
+          const trxId = `TRX-IUR-${String(rec.periode).replace("-", "")}-${wargaId}`;
+          const newTrx = this.normalizeTransaksi({
+            id: trxId,
+            tanggal: rec.pjuTgl || this.getLocalTodayISO(),
+            jenis: "masuk",
+            kategori: "Iuran Warga",
+            uraian: `Iuran Listrik PJU & Air (${rec.periode}) - Blok ${w.blok || ""} (${w.namaKK || ""})`,
+            nominal: rec.pjuNominal || 30000,
+            metode: "Transfer / Kas RT",
+            pj: HavalandAuth.getCurrentUser()?.nama || "Bendahara RT",
+            bukti: "-",
+            status: "Terverifikasi"
+          });
+          const tIdx = (HavalandData.transaksi || []).findIndex(t => t.id === trxId);
+          if (tIdx >= 0) HavalandData.transaksi[tIdx] = newTrx;
+          else HavalandData.transaksi.unshift(newTrx);
+        }
+      });
+      if (json.version) this.lastDataVersion = json.version;
+      this.sortTransaksiList();
+      this.recalculateSummary();
+      this.renderKPIs();
+      this.renderMiniChart();
+      this.renderExpenseAllocations();
+      this.renderBerandaHighlights();
+      this.filterTransaksi();
+      this.renderIuranBulanan();
+      return json.data.length;
+    } catch (err) {
+      HavalandUtils.showToast("Gagal", err.message || "Gagal menyimpan iuran.", "error");
+      return 0;
     }
   },
 

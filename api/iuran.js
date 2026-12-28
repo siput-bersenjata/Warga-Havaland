@@ -90,6 +90,28 @@ module.exports = async function handler(req, res) {
         return safeErrorResponse(res, 400, 'Parameter wargaId wajib diisi.');
       }
 
+      // Batch: beberapa bulan dalam satu request (bayar di muka lintas tahun).
+      if (Array.isArray(body.periodes) && body.periodes.length) {
+        if (!body.periodes.every((p) => /^\d{4}-\d{2}$/.test(String(p || '')))) {
+          return safeErrorResponse(res, 400, 'Format periodes harus YYYY-MM.', null);
+        }
+        const batchResult = await store.toggleIuranStatusBatch({
+          periodes: body.periodes,
+          wargaId,
+          nominal,
+          tanggal,
+          tanpaKas: Boolean(tanpaKas),
+          actorName: user.nama || user.username
+        });
+        return res.status(200).json({
+          success: true,
+          version: batchResult.version,
+          data: batchResult.data,
+          trxIds: batchResult.trxIds,
+          message: 'Status iuran beberapa bulan berhasil diperbarui.'
+        });
+      }
+
       const result = await store.toggleIuranStatus({
         periode,
         wargaId,
