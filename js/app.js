@@ -2231,11 +2231,10 @@ END:VCALENDAR`;
       // Filter Blok
       const matchBlok = filterBlok === "semua" || w.blok.startsWith(filterBlok);
 
-      // Filter Status
+      // Filter Status (status hunian saja; status iuran tidak lagi
+      // ditampilkan/difilter di direktori warga — dikelola di Cek Iuran)
       let matchStatus = true;
-      if (filterStatus === "belum_bayar") {
-        matchStatus = !w.iuranBulanIni;
-      } else if (filterStatus !== "semua") {
+      if (filterStatus !== "semua") {
         matchStatus = w.statusHunian === filterStatus;
       }
 
@@ -2260,7 +2259,6 @@ END:VCALENDAR`;
     const ew = HavalandUtils.escapeHtml.bind(HavalandUtils);
     let html = "";
     filtered.forEach(w => {
-      const isLunas = w.iuranBulanIni;
       let badgeHunian = "badge-info";
       if (w.statusHunian === "Tetap") badgeHunian = "badge-success";
       else if (w.statusHunian === "Kontrak") badgeHunian = "badge-warning";
@@ -2285,9 +2283,6 @@ END:VCALENDAR`;
 
           <div class="resident-row-middle">
             <span class="badge ${badgeHunian}">${ew(w.statusHunian)}</span>
-            <span class="badge ${isLunas ? 'badge-success' : 'badge-danger'}">
-              ${isLunas ? 'Iuran Lunas' : 'Belum Lunas'}
-            </span>
             ${vehiclesHtml}
           </div>
 
@@ -2322,7 +2317,6 @@ END:VCALENDAR`;
       vehicleList += `<li style="margin-bottom: 3px;">${v}</li>`;
     });
 
-    const isLunas = w.iuranBulanIni;
     const bodyHtml = `
       <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem;">
         <div>
@@ -2330,9 +2324,6 @@ END:VCALENDAR`;
           <h3 style="font-size: 1.25rem; font-weight: 800;">${w.namaKK}</h3>
           <div style="font-size: 0.85rem; color: var(--primary); font-weight: 600;">${w.cluster}</div>
         </div>
-        <span class="badge ${isLunas ? 'badge-success' : 'badge-danger'}" style="font-size: 0.85rem; padding: 0.35rem 0.75rem;">
-          ${isLunas ? 'Iuran Lunas' : 'Belum Lunas'}
-        </span>
       </div>
 
       <div style="display: flex; flex-direction: column; gap: 0.85rem; font-size: 0.9rem; border-top: 1px solid var(--surface-border); padding-top: 1rem;">
@@ -2347,10 +2338,6 @@ END:VCALENDAR`;
         <div style="display: flex; justify-content: space-between;">
           <span style="color: var(--text-muted);">Jumlah Anggota Keluarga:</span>
           <strong>${w.jumlahJiwa} Jiwa</strong>
-        </div>
-        <div style="display: flex; justify-content: space-between;">
-          <span style="color: var(--text-muted);">Iuran Terakhir Bayar:</span>
-          <strong>${w.terakhirBayar}</strong>
         </div>
         <div style="display: flex; justify-content: space-between;">
           <span style="color: var(--text-muted);">No. Kontak / WA:</span>
@@ -2590,8 +2577,6 @@ END:VCALENDAR`;
     const jiwaInput = document.getElementById("form-warga-jiwa");
     const kontakInput = document.getElementById("form-warga-kontak");
     const platInput = document.getElementById("form-warga-plat");
-    const iuranInput = document.getElementById("form-warga-iuran");
-    const terakhirInput = document.getElementById("form-warga-terakhir");
 
     if (wargaId) {
       const w = HavalandData.warga.find(item => item.id === wargaId);
@@ -2606,8 +2591,6 @@ END:VCALENDAR`;
       if (jiwaInput) jiwaInput.value = w.jumlahJiwa || 3;
       if (kontakInput) kontakInput.value = w.kontak || "-";
       if (platInput) platInput.value = Array.isArray(w.platKendaraan) ? w.platKendaraan.filter(p => p !== "-").join(", ") : "";
-      if (iuranInput) iuranInput.value = w.iuranBulanIni ? "Lunas" : "Belum";
-      if (terakhirInput) terakhirInput.value = w.terakhirBayar || "September 2026";
     } else {
       if (modalTitle) modalTitle.textContent = "Tambah Data Warga Baru";
       if (idInput) idInput.value = "";
@@ -2615,7 +2598,6 @@ END:VCALENDAR`;
       if (clusterInput) clusterInput.value = "Blok D (Jl. Havaland)";
       if (jabatanInput) jabatanInput.value = "Warga";
       if (jiwaInput) jiwaInput.value = "3";
-      if (terakhirInput) terakhirInput.value = "September 2026";
     }
 
     this.openModal("modal-form-warga");
@@ -2638,10 +2620,9 @@ END:VCALENDAR`;
     const kontakVal = document.getElementById("form-warga-kontak").value.trim() || "-";
     const platRaw = document.getElementById("form-warga-plat").value.trim();
     const platArray = platRaw ? platRaw.split(",").map(p => p.trim()).filter(p => p.length > 0) : ["-"];
-    const iuranVal = document.getElementById("form-warga-iuran").value;
-    const terakhirVal = document.getElementById("form-warga-terakhir").value.trim() || "September 2026";
-
-    const isLunas = iuranVal === "Lunas";
+    // Status iuran tidak lagi diinput di form warga (dikelola di halaman
+    // Cek Iuran dari iuranBulanan). Pada edit, nilai lama dipertahankan
+    // lewat spread; warga baru memakai default lama yang sama.
 
     let savedWarga = null;
     let isEdit = false;
@@ -2659,10 +2640,7 @@ END:VCALENDAR`;
           jabatan: jabatanVal,
           jumlahJiwa: jiwaVal,
           kontak: kontakVal,
-          platKendaraan: platArray,
-          statusIuran: iuranVal,
-          iuranBulanIni: isLunas,
-          terakhirBayar: terakhirVal
+          platKendaraan: platArray
         };
         savedWarga = HavalandData.warga[idx];
         isEdit = true;
@@ -2684,9 +2662,9 @@ END:VCALENDAR`;
         jumlahJiwa: jiwaVal,
         kontak: kontakVal,
         platKendaraan: platArray,
-        statusIuran: iuranVal,
-        iuranBulanIni: isLunas,
-        terakhirBayar: terakhirVal
+        statusIuran: "Lunas",
+        iuranBulanIni: true,
+        terakhirBayar: "September 2026"
       };
       HavalandData.warga.push(newWarga);
       savedWarga = newWarga;
